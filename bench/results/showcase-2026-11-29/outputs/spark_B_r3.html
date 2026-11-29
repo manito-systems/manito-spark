@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlowBoard — Kanban</title>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --surface: #ffffff;
+    --surface-2: #eef1f7;
+    --text: #1c2333;
+    --text-soft: #6b7487;
+    --border: #e2e7f0;
+    --accent: #4f6df5;
+    --accent-soft: #e8edfe;
+    --danger: #e5484d;
+    --shadow: 0 1px 3px rgba(20, 30, 60, .08), 0 4px 14px rgba(20, 30, 60, .06);
+    --shadow-lift: 0 6px 20px rgba(20, 30, 60, .14);
+    --todo: #4f6df5;
+    --progress: #f5a623;
+    --done: #2fbf71;
+    --radius: 12px;
+  }
+  [data-theme="dark"] {
+    --bg: #12151c;
+    --surface: #1b202b;
+    --surface-2: #232936;
+    --text: #e8ecf4;
+    --text-soft: #98a2b8;
+    --border: #2c3342;
+    --accent: #7b93ff;
+    --accent-soft: #26304d;
+    --danger: #ff6b6f;
+    --shadow: 0 1px 3px rgba(0, 0, 0, .4), 0 4px 14px rgba(0, 0, 0, .3);
+    --shadow-lift: 0 8px 24px rgba(0, 0, 0, .5);
+    --todo: #7b93ff;
+    --progress: #ffb84d;
+    --done: #4fd694;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    transition: background .3s ease, color .3s ease;
+    line-height: 1.5;
+  }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    transition: background .3s ease, border-color .3s ease;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 1.15rem;
+    letter-spacing: -.02em;
+  }
+  .brand .logo {
+    width: 30px; height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), #9b6df5);
+    display: grid; place-items: center;
+    color: #fff; font-size: .85rem; font-weight: 800;
+    box-shadow: var(--shadow);
+  }
+  .header-actions { display: flex; align-items: center; gap: 10px; }
+
+  .btn {
+    font: inherit;
+    font-size: .875rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    padding: 8px 14px;
+    border-radius: 9px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: transform .15s ease, box-shadow .15s ease, background .2s ease, border-color .2s ease;
+  }
+  .btn:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+  .btn:active { transform: translateY(0); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(1.07); }
+  .btn.icon-only { padding: 8px 10px; }
+
+  /* ---------- Board ---------- */
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+    padding: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+    align-items: start;
+  }
+
+  .column {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    min-height: 220px;
+    transition: background .3s ease, border-color .3s ease, box-shadow .2s ease;
+  }
+  .column.drag-over {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-lift);
+  }
+
+  .column-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .column-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .column[data-col="todo"] .column-dot { background: var(--todo); }
+  .column[data-col="progress"] .column-dot { background: var(--progress); }
+  .column[data-col="done"] .column-dot { background: var(--done); }
+  .column-title { font-weight: 700; font-size: .95rem; letter-spacing: -.01em; }
+  .count {
+    margin-left: auto;
+    font-size: .75rem;
+    font-weight: 700;
+    color: var(--text-soft);
+    background: var(--surface-2);
+    border-radius: 999px;
+    padding: 2px 9px;
+    min-width: 26px;
+    text-align: center;
+    transition: background .2s ease;
+  }
+
+  .card-list {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-height: 80px;
+  }
+
+  /* ---------- Cards ---------- */
+  .card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 12px 10px;
+    cursor: grab;
+    position: relative;
+    animation: cardIn .28s cubic-bezier(.2,.8,.3,1.1);
+    transition: transform .18s ease, box-shadow .18s ease, opacity .18s ease, border-color .18s ease;
+  }
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(8px) scale(.97); }
+    to   { opacity: 1; transform: none; }
+  }
+  .card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lift);
+    border-color: var(--accent);
+  }
+  .card.dragging {
+    opacity: .45;
+    transform: rotate(2deg) scale(.98);
+    cursor: grabbing;
+  }
+  .card.removing {
+    animation: cardOut .22s ease forwards;
+  }
+  @keyframes cardOut {
+    to { opacity: 0; transform: scale(.92); }
+  }
+
+  .card-title {
+    font-size: .92rem;
+    font-weight: 600;
+    word-break: break-word;
+    padding-right: 44px;
+  }
+  .card-desc {
+    font-size: .8rem;
+    color: var(--text-soft);
+    margin-top: 4px;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+  .card-meta {
+    margin-top: 8px;
+    font-size: .7rem;
+    color: var(--text-soft);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .card-actions {
+    position: absolute;
+    top: 8px; right: 8px;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity .15s ease;
+  }
+  .card:hover .card-actions,
+  .card:focus-within .card-actions { opacity: 1; }
+  @media (hover: none) { .card-actions { opacity: 1; } }
+
+  .icon-btn {
+    width: 26px; height: 26px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-soft);
+    cursor: pointer;
+    display: grid; place-items: center;
+    font-size: .85rem;
+    transition: background .15s ease, color .15s ease, transform .12s ease;
+  }
+  .icon-btn:hover { background: var(--accent-soft); color: var(--accent); transform: scale(1.08); }
+  .icon-btn.danger:hover { background: rgba(229,72,77,.12); color: var(--danger); }
+
+  .empty-hint {
+    text-align: center;
+    color: var(--text-soft);
+    font-size: .8rem;
+    padding: 18px 8px;
+    border: 1.5px dashed var(--border);
+    border-radius: 10px;
+    user-select: none;
+  }
+
+  .add-row { padding: 0 12px 12px; }
+  .add-btn {
+    width: 100%;
+    border: 1.5px dashed var(--border);
+    background: transparent;
+    color: var(--text-soft);
+    font: inherit;
+    font-size: .85rem;
+    font-weight: 600;
+    padding: 9px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color .15s ease, color .15s ease, background .15s ease;
+  }
+  .add-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  /* ---------- Modal ---------- */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 14, 25, .5);
+    backdrop-filter: blur(3px);
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    z-index: 50;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s ease;
+  }
+  .overlay.open { opacity: 1; pointer-events: auto; }
+
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--shadow-lift);
+    width: 100%;
+    max-width: 440px;
+    padding: 22px;
+    transform: translateY(14px) scale(.97);
+    transition: transform .22s cubic-bezier(.2,.8,.3,1.1);
+  }
+  .overlay.open .modal { transform: none; }
+
+  .modal h2 { font-size: 1.05rem; margin-bottom: 16px; letter-spacing: -.01em; }
+  .field { margin-bottom: 14px; }
+  .field label {
+    display: block;
+    font-size: .78rem;
+    font-weight: 700;
+    color: var(--text-soft);
+    margin-bottom: 5px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+  .field input, .field textarea, .field select {
+    width: 100%;
+    font: inherit;
+    font-size: .9rem;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+    resize: vertical;
+  }
+  .field input:focus, .field textarea:focus, .field select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 18px;
+  }
+
+  /* ---------- Toast ---------- */
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--text);
+    color: var(--bg);
+    font-size: .85rem;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 999px;
+    box-shadow: var(--shadow-lift);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .25s ease, transform .25s ease;
+    z-index: 60;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 860px) {
+    .board {
+      grid-template-columns: 1fr;
+      padding: 16px;
+      gap: 14px;
+    }
+    .column { min-height: 0; }
+    header { padding: 14px 16px; }
+    .brand span.name { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo">F</div>
+    <span class="name">FlowBoard</span>
+  </div>
+  <div class="header-actions">
+    <button class="btn icon-only" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">🌙</button>
+  </div>
+</header>
+
+<main class="board" id="board">
+  <section class="column" data-col="todo">
+    <div class="column-header">
+      <span class="column-dot"></span>
+      <span class="column-title">To Do</span>
+      <span class="count" data-count>0</span>
+    </div>
+    <div class="card-list" data-list></div>
+    <div class="add-row"><button class="add-btn" data-add>＋ Add task</button></div>
+  </section>
+
+  <section class="column" data-col="progress">
+    <div class="column-header">
+      <span class="column-dot"></span>
+      <span class="column-title">In Progress</span>
+      <span class="count" data-count>0</span>
+    </div>
+    <div class="card-list" data-list></div>
+    <div class="add-row"><button class="add-btn" data-add>＋ Add task</button></div>
+  </section>
+
+  <section class="column" data-col="done">
+    <div class="column-header">
+      <span class="column-dot"></span>
+      <span class="column-title">Done</span>
+      <span class="count" data-count>0</span>
+    </div>
+    <div class="card-list" data-list></div>
+    <div class="add-row"><button class="add-btn" data-add>＋ Add task</button></div>
+  </section>
+</main>
+
+<div class="overlay" id="overlay">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h2 id="modalTitle">New Task</h2>
+    <div class="field">
+      <label for="fTitle">Title</label>
+      <input id="fTitle" type="text" maxlength="120" placeholder="What needs to be done?" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="fDesc">Description</label>
+      <textarea id="fDesc" rows="3" maxlength="500" placeholder="Optional details…"></textarea>
+    </div>
+    <div class="field">
+      <label for="fCol">Column</label>
+      <select id="fCol">
+        <option value="todo">To Do</option>
+        <option value="progress">In Progress</option>
+        <option value="done">Done</option>
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="cancelBtn">Cancel</button>
+      <button class="btn primary" id="saveBtn">Save Task</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "flowboard.tasks.v1";
+  const THEME_KEY = "flowboard.theme";
+  const COLUMNS = ["todo", "progress", "done"];
+
+  const state = { tasks: [], editingId: null, dragId: null };
+
+  /* ---------- Persistence ---------- */
+  function loadTasks() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) { /* fall through to seed */ }
+    return seedTasks();
+  }
+
+  function saveTasks() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.tasks));
+    } catch (e) { /* storage unavailable; app still works in-memory */ }
+  }
+
+  function seedTasks() {
+    const now = Date.now();
+    const seed = [
+      { id: uid(), col: "todo", title: "Sketch the landing page", desc: "Rough wireframes for hero, features, and footer sections.", created: now - 86400000 * 3 },
+      { id: uid(), col: "todo", title: "Write project README", desc: "Include setup steps and a short overview.", created: now - 86400000 * 2 },
+      { id: uid(), col: "progress", title: "Build the API endpoints", desc: "Auth, tasks CRUD, and pagination.", created: now - 86400000 },
+      { id: uid(), col: "progress", title: "Design the color palette", desc: "Pick accessible contrast pairs for light and dark themes.", created: now - 3600000 * 5 },
+      { id: uid(), col: "done", title: "Set up the repo", desc: "Initialized project structure and CI config.", created: now - 86400000 * 5 },
+      { id: uid(), col: "done", title: "Define task data model", desc: "id, title, description, column, createdAt.", created: now - 86400000 * 6 }
+    ];
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(seed)); } catch (e) {}
+    return seed;
+  }
+
+  function uid() {
+    return "t_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
+  /* ---------- Rendering ---------- */
+  const board = document.getElementById("board");
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function timeAgo(ts) {
+    const diff = Date.now() - ts;
+    const m = Math.floor(diff / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return m + "m ago";
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + "h ago";
+    const d = Math.floor(h / 24);
+    return d + "d ago";
+  }
+
+  function render() {
+    COLUMNS.forEach(col => {
+      const columnEl = board.querySelector('.column[data-col="' + col + '"]');
+      const list = columnEl.querySelector("[data-list]");
+      const tasks = state.tasks.filter(t => t.col === col);
+
+      columnEl.querySelector("[data-count]").textContent = tasks.length;
+
+      if (tasks.length === 0) {
+        list.innerHTML = '<div class="empty-hint">Drop tasks here</div>';
+        return;
+      }
+
+      list.innerHTML = tasks.map(t =>
+        '<article class="card" draggable="true" data-id="' + t.id + '" tabindex="0">' +
+          '<div class="card-title">' + esc(t.title) + '</div>' +
+          (t.desc ? '<div class="card-desc">' + esc(t.desc) + '</div>' : '') +
+          '<div class="card-meta">🕒 ' + timeAgo(t.created) + '</div>' +
+          '<div class="card-actions">' +
+            '<button class="icon-btn" data-act="edit" title="Edit" aria-label="Edit task">✎</button>' +
+            '<button class="icon-btn" data-act="left" title="Move left" aria-label="Move left">←</button>' +
+            '<button class="icon-btn" data-act="right" title="Move right" aria-label="Move right">→</button>' +
+            '<button class="icon-btn danger" data-act="delete" title="Delete" aria-label="Delete task">✕</button>' +
+          '</div>' +
+        '</article>'
+      ).join("");
+    });
+  }
+
+  /* ---------- Task operations ---------- */
+  function addTask(col, title, desc) {
+    state.tasks.push({ id: uid(), col, title: title.trim(), desc: desc.trim(), created: Date.now() });
+    saveTasks();
+    render();
+  }
+
+  function updateTask(id, title, desc, col) {
+    const t = state.tasks.find(t => t.id === id);
+    if (!t) return;
+    t.title = title.trim();
+    t.desc = desc.trim();
+    t.col = col;
+    saveTasks();
+    render();
+  }
+
+  function deleteTask(id) {
+    const card = board.querySelector('.card[data-id="' + id + '"]');
+    const finish = () => {
+      state.tasks = state.tasks.filter(t => t.id !== id);
+      saveTasks();
+      render();
+      toast("Task deleted");
+    };
+    if (card) {
+      card.classList.add("removing");
+      setTimeout(finish, 200);
+    } else finish();
+  }
+
+  function moveTask(id, dir) {
+    const t = state.tasks.find(t => t.id === id);
+    if (!t) return;
+    const idx = COLUMNS.indexOf(t.col);
+    const next = COLUMNS[idx + dir];
+    if (!next) return;
+    t.col = next;
+    saveTasks();
+    render();
+  }
+
+  /* ---------- Modal ---------- */
+  const overlay = document.getElementById("overlay");
+  const modalTitle = document.getElementById("modalTitle");
+  const fTitle = document.getElementById("fTitle");
+  const fDesc = document.getElementById("fDesc");
+  const fCol = document.getElementById("fCol");
+  const saveBtn = document.getElementById("saveBtn");
+  const cancelBtn = document.getElementById("cancelBtn");
+
+  function openModal(task, defaultCol) {
+    state.editingId = task ? task.id : null;
+    modalTitle.textContent = task ? "Edit Task" : "New Task";
+    fTitle.value = task ? task.title : "";
+    fDesc.value = task ? task.desc : "";
+    fCol.value = task ? task.col : defaultCol;
+    overlay.classList.add("open");
+    setTimeout(() => fTitle.focus(), 120);
+  }
+
+  function closeModal() {
+    overlay.classList.remove("open");
+    state.editingId = null;
+  }
+
+  saveBtn.addEventListener("click", () => {
+    const title = fTitle.value.trim();
+    if (!title) { fTitle.focus(); fTitle.style.borderColor = "var(--danger)"; return; }
+    const desc = fDesc.value;
+    const col = fCol.value;
+    if (state.editingId) {
+      updateTask(state.editingId, title, desc, col);
+      toast("Task updated");
+    } else {
+      addTask(col, title, desc);
+      toast("Task added");
+    }
+    closeModal();
+  });
+
+  cancelBtn.addEventListener("click", closeModal);
+  overlay.addEventListener("click", e => { if (e.target === overlay) closeModal(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && overlay.classList.contains("open")) closeModal();
+    if (e.key === "Enter" && e.target === fTitle && overlay.classList.contains("open")) saveBtn.click();
+  });
+  fTitle.addEventListener("input", () => { fTitle.style.borderColor = ""; });
+
+  /* ---------- Board events (delegated) ---------- */
+  board.addEventListener("click", e => {
+    const addBtn = e.target.closest("[data-add]");
+    if (addBtn) {
+      const col = addBtn.closest(".column").dataset.col;
+      openModal(null, col);
+      return;
+    }
+    const actBtn = e.target.closest("[data-act]");
+    if (actBtn) {
+      const id = actBtn.closest(".card").dataset.id;
+      const act = actBtn.dataset.act;
+      if (act === "delete") deleteTask(id);
+      else if (act === "edit") {
+        const t = state.tasks.find(t => t.id === id);
+        if (t) openModal(t);
+      } else if (act === "left") moveTask(id, -1);
+      else if (act === "right") moveTask(id, 1);
+    }
+  });
+
+  /* ---------- Drag & drop ---------- */
+  board.addEventListener("dragstart", e => {
+    const card = e.target.closest(".card");
+    if (!card) return;
+    state.dragId = card.dataset.id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", card.dataset.id);
+    requestAnimationFrame(() => card.classList.add("dragging"));
+  });
+
+  board.addEventListener("dragend", e => {
+    const card = e.target.closest(".card");
+    if (card) card.classList.remove("dragging");
+    state.dragId = null;
+    board.querySelectorAll(".column.drag-over").forEach(c => c.classList.remove("drag-over"));
+  });
+
+  board.addEventListener("dragover", e => {
+    const column = e.target.closest(".column");
+    if (!column || !state.dragId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    board.querySelectorAll(".column.drag-over").forEach(c => { if (c !== column) c.classList.remove("drag-over"); });
+    column.classList.add("drag-over");
+  });
+
+  board.addEventListener("dragleave", e => {
+    const column = e.target.closest(".column");
+    if (column && !column.contains(e.relatedTarget)) column.classList.remove("drag-over");
+  });
+
+  board.addEventListener("drop", e => {
+    const column = e.target.closest(".column");
+    if (!column || !state.dragId) return;
+    e.preventDefault();
+    column.classList.remove("drag-over");
+    const t = state.tasks.find(t => t.id === state.dragId);
+    if (t && t.col !== column.dataset.col) {
+      t.col = column.dataset.col;
+      saveTasks();
+      render();
+    }
+    state.dragId = null;
+  });
+
+  /* ---------- Theme ---------- */
+  const themeBtn = document.getElementById("themeToggle");
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    themeBtn.textContent = theme === "dark" ? "☀️" : "🌙";
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+  }
+
+  themeBtn.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(current);
+  });
+
+  /* ---------- Toast ---------- */
+  const toastEl = document.getElementById("toast");
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+  }
+
+  /* ---------- Init ---------- */
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem(THEME_KEY); } catch (e) {}
+  const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(savedTheme || (prefersDark ? "dark" : "light"));
+
+  state.tasks = loadTasks();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,303 @@
+// CPU test program for engine/serve/gen_service.py (tests/test_serve.sh): three stage commands on a persistent
+// device root, with the same state record convention as kernels/serve.loom ([1] emitted, [10] active).
+// root: result F32[0..8) at byte 0; state record (16 x I32) at byte 4096:
+//   [0] init count  [1] emitted  [4] windows that ran  [9] max new  [10] active  [12] L  [15] flags
+// second root (%side): counters at byte 4096: [2] blocks run, [3] prompt steps - kept on another persistent root and
+//   updated through a sub-command that slices the root again
+// A window emits 3 tokens (flags = 1: none, the request never finishes by itself) and stops at max new.
+// result: [0] init count, [1] prompt steps, [2] blocks run, [3] L, [4] max new, [5] emitted, [6] flags, [7] windows that ran
+kernel.def export("proto_init_k") @proto_init_k() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%input: buffer, %store: buffer) {
+  %origin = index.constant 0 : offset
+  %state_offset = index.constant 4096 : offset
+  %in = buffer.view %input[%origin] : buffer -> view<4xi32>
+  %state = buffer.view %store[%state_offset] : buffer -> view<16xi32>
+  %result = buffer.view %store[%origin] : buffer -> view<8xf32>
+  %length = view.load %in[0] : view<4xi32> -> i32
+  %max_new = view.load %in[1] : view<4xi32> -> i32
+  %flags = view.load %in[2] : view<4xi32> -> i32
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %zero_f = scalar.constant 0.0 : f32
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  scf.for %i = [%c0 to %c16 step %step] {
+    view.store %zero, %state[%i] : i32, view<16xi32>
+  }
+  scf.for %i = [%c0 to %c8 step %step] {
+    view.store %zero_f, %result[%i] : f32, view<8xf32>
+  }
+  view.store %one, %state[0] : i32, view<16xi32>
+  view.store %max_new, %state[9] : i32, view<16xi32>
+  view.store %one, %state[10] : i32, view<16xi32>
+  view.store %length, %state[12] : i32, view<16xi32>
+  view.store %flags, %state[15] : i32, view<16xi32>
+  kernel.return
+}
+
+// Adds one to a state word and mirrors the whole record into the result.
+// Adds one to word [word] of a 16-word record handed in directly (used on the second root).
+kernel.def export("proto_bump_k") @proto_bump_k() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%word: index, %record: buffer) {
+  %origin = index.constant 0 : offset
+  %view = buffer.view %record[%origin] : buffer -> view<16xi32>
+  %bounded = index.assume %word [range(%word, 2, 3)] : index
+  %value = view.load %view[%bounded] : view<16xi32> -> i32
+  %one = scalar.constant 1 : i32
+  %next = scalar.addi %value, %one : i32
+  view.store %next, %view[%bounded] : i32, view<16xi32>
+  kernel.return
+}
+
+// Copies the counters kept on the second root ([2] blocks run, [3] prompt steps) and the state record into the result.
+kernel.def export("proto_mirror_k") @proto_mirror_k() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%store: buffer, %side: buffer) {
+  %origin = index.constant 0 : offset
+  %state_offset = index.constant 4096 : offset
+  %state = buffer.view %store[%state_offset] : buffer -> view<16xi32>
+  %counters = buffer.view %side[%state_offset] : buffer -> view<16xi32>
+  %result = buffer.view %store[%origin] : buffer -> view<8xf32>
+  %init = view.load %state[0] : view<16xi32> -> i32
+  %steps = view.load %counters[3] : view<16xi32> -> i32
+  %blocks = view.load %counters[2] : view<16xi32> -> i32
+  %length = view.load %state[12] : view<16xi32> -> i32
+  %max_new = view.load %state[9] : view<16xi32> -> i32
+  %flags = view.load %state[15] : view<16xi32> -> i32
+  %init_f = scalar.sitofp %init : i32 to f32
+  %steps_f = scalar.sitofp %steps : i32 to f32
+  %blocks_f = scalar.sitofp %blocks : i32 to f32
+  %length_f = scalar.sitofp %length : i32 to f32
+  %max_new_f = scalar.sitofp %max_new : i32 to f32
+  %flags_f = scalar.sitofp %flags : i32 to f32
+  view.store %init_f, %result[0] : f32, view<8xf32>
+  view.store %steps_f, %result[1] : f32, view<8xf32>
+  view.store %blocks_f, %result[2] : f32, view<8xf32>
+  view.store %length_f, %result[3] : f32, view<8xf32>
+  view.store %max_new_f, %result[4] : f32, view<8xf32>
+  view.store %flags_f, %result[6] : f32, view<8xf32>
+  kernel.return
+}
+
+// Clears the counters of the second root.
+kernel.def export("proto_side_init_k") @proto_side_init_k() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%side: buffer) {
+  %state_offset = index.constant 4096 : offset
+  %counters = buffer.view %side[%state_offset] : buffer -> view<16xi32>
+  %zero = scalar.constant 0 : i32
+  view.store %zero, %counters[2] : i32, view<16xi32>
+  view.store %zero, %counters[3] : i32, view<16xi32>
+  kernel.return
+}
+
+// One "window". It is dispatched only while the request is active: the workgroup count is read from the
+// state record (device-side gate, no host involved).
+kernel.def export("proto_window_k") @proto_window_k(%gate: buffer) {
+  %state_offset = index.constant 4096 : offset
+  %view = buffer.view %gate[%state_offset] : buffer -> view<16xi32>
+  %word = view.load %view[10] : view<16xi32> -> i32
+  %count0 = index.cast %word : i32 to index
+  %count = index.assume %count0 [range(%count0, 0, 1)] : index
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%count, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%store: buffer) {
+  %origin = index.constant 0 : offset
+  %state_offset = index.constant 4096 : offset
+  %state = buffer.view %store[%state_offset] : buffer -> view<16xi32>
+  %result = buffer.view %store[%origin] : buffer -> view<8xf32>
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %three = scalar.constant 3 : i32
+  %ran = view.load %state[4] : view<16xi32> -> i32
+  %ran_next = scalar.addi %ran, %one : i32
+  view.store %ran_next, %state[4] : i32, view<16xi32>
+  %flags = view.load %state[15] : view<16xi32> -> i32
+  %silent = scalar.cmpi ne, %flags, %zero : i32
+  %step = scf.select %silent, %zero, %three : i32
+  %emitted = view.load %state[1] : view<16xi32> -> i32
+  %max_new = view.load %state[9] : view<16xi32> -> i32
+  %proposed = scalar.addi %emitted, %step : i32
+  %next = scalar.minui %proposed, %max_new : i32
+  view.store %next, %state[1] : i32, view<16xi32>
+  %reached = scalar.cmpi sge, %next, %max_new : i32
+  scf.if %reached {
+    view.store %zero, %state[10] : i32, view<16xi32>
+  }
+  %next_f = scalar.sitofp %next : i32 to f32
+  %ran_f = scalar.sitofp %ran_next : i32 to f32
+  view.store %next_f, %result[5] : f32, view<8xf32>
+  view.store %ran_f, %result[7] : f32, view<8xf32>
+  kernel.return
+}
+
+command.def public @proto_init() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  kernel.launch @proto_init_k(%input, %store) : (buffer, buffer)
+  kernel.launch @proto_side_init_k(%side) : (buffer)
+  command.return
+}
+
+command.def public @proto_prompt() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  %word = index.constant 3 : index
+  command.launch @proto_side_bump[%word](%side) : [index](buffer)
+  kernel.launch @proto_mirror_k(%store, %side) : (buffer, buffer)
+  command.return
+}
+
+// Four prompt steps in one execution (the host uses it for whole groups of four).
+command.def public @proto_prompt4() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  %word = index.constant 3 : index
+  command.launch @proto_side_bump[%word](%side) : [index](buffer)
+  command.launch @proto_side_bump[%word](%side) : [index](buffer)
+  command.launch @proto_side_bump[%word](%side) : [index](buffer)
+  command.launch @proto_side_bump[%word](%side) : [index](buffer)
+  kernel.launch @proto_mirror_k(%store, %side) : (buffer, buffer)
+  command.return
+}
+
+// Continue the previous request with input[1] more tokens.
+kernel.def export("proto_resume_k") @proto_resume_k() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%input: buffer, %store: buffer) {
+  %origin = index.constant 0 : offset
+  %state_offset = index.constant 4096 : offset
+  %in = buffer.view %input[%origin] : buffer -> view<4xi32>
+  %state = buffer.view %store[%state_offset] : buffer -> view<16xi32>
+  %result = buffer.view %store[%origin] : buffer -> view<8xf32>
+  %more = view.load %in[1] : view<4xi32> -> i32
+  %emitted = view.load %state[1] : view<16xi32> -> i32
+  %budget = scalar.addi %emitted, %more : i32
+  %one = scalar.constant 1 : i32
+  view.store %budget, %state[9] : i32, view<16xi32>
+  view.store %one, %state[10] : i32, view<16xi32>
+  %budget_f = scalar.sitofp %budget : i32 to f32
+  view.store %budget_f, %result[4] : f32, view<8xf32>
+  kernel.return
+}
+
+command.def public @proto_resume() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  kernel.launch @proto_resume_k(%input, %store) : (buffer, buffer)
+  command.return
+}
+
+// A sub-command that slices the buffer it is given once more. This works for a bound root or an alloca,
+// but NOT for a view of a root ("kernel dispatch argument does not have a resolved command-program buffer
+// range"), which is why such regions are separate roots.
+command.def @proto_side_bump(%word: index) launch(%region: buffer) where [range(%word, 2, 3)] {
+  %offset = index.constant 4096 : offset
+  %inner = buffer.view %region[%offset] : buffer -> view<4096xi8>
+  kernel.launch @proto_bump_k(%word, %inner) : (index, view<4096xi8>)
+  command.return
+}
+
+// Two windows per block.
+command.def public @proto_block() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  %word = index.constant 2 : index
+  command.launch @proto_side_bump[%word](%side) : [index](buffer)
+  kernel.launch @proto_window_k[%store](%store) : [buffer](buffer)
+  kernel.launch @proto_window_k[%store](%store) : [buffer](buffer)
+  kernel.launch @proto_mirror_k(%store, %side) : (buffer, buffer)
+  command.return
+}
+
+// ---- prompt-cache test stages (tests/test_serve.py proto_cache) ------------------------------------------
+// record at byte 4224 of the store: [0] match, [1] base, [2] sealed, [3] first token of the kept context.
+// The toy rule: a request may continue the kept state when it is sealed, starts with the same first token,
+// is at least as long as the previous prompt, and does not carry flag 8. base = previous prompt length - 1.
+kernel.def export("proto_cache_k") @proto_cache_k() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%what: index, %input: buffer, %store: buffer) {
+  %origin = index.constant 0 : offset
+  %state_offset = index.constant 4096 : offset
+  %record_offset = index.constant 4224 : offset
+  %in = buffer.view %input[%origin] : buffer -> view<8xi32>
+  %state = buffer.view %store[%state_offset] : buffer -> view<16xi32>
+  %record = buffer.view %store[%record_offset] : buffer -> view<4xi32>
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %c0 = index.constant 0 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %length = view.load %in[0] : view<8xi32> -> i32
+  %max_new = view.load %in[1] : view<8xi32> -> i32
+  %flags = view.load %in[2] : view<8xi32> -> i32
+  %first = view.load %in[4] : view<8xi32> -> i32
+  %c1i = index.constant 1 : index
+  %is_probe = index.cmp eq, %what, %c0 : index
+  %is_remember = index.cmp eq, %what, %c1i : index
+  %is_extend = index.cmp eq, %what, %c2 : index
+  %is_seal = index.cmp eq, %what, %c3 : index
+  scf.if %is_probe {
+    %sealed = view.load %record[2] : view<4xi32> -> i32
+    %kept_first = view.load %record[3] : view<4xi32> -> i32
+    %kept_length = view.load %state[12] : view<16xi32> -> i32
+    %eight = scalar.constant 8 : i32
+    %off = scalar.andi %flags, %eight : i32
+    %a = scalar.cmpi eq, %sealed, %one : i32
+    %b = scalar.cmpi eq, %kept_first, %first : i32
+    %c = scalar.cmpi sge, %length, %kept_length : i32
+    %d = scalar.cmpi eq, %off, %zero : i32
+    %ab = scalar.andi %a, %b : i1
+    %cd = scalar.andi %c, %d : i1
+    %match = scalar.andi %ab, %cd : i1
+    %match_i32 = scalar.extui %match : i1 to i32
+    %base = scalar.subi %kept_length, %one : i32
+    view.store %match_i32, %record[0] : i32, view<4xi32>
+    view.store %base, %record[1] : i32, view<4xi32>
+  }
+  scf.if %is_remember {
+    view.store %zero, %record[2] : i32, view<4xi32>
+    view.store %first, %record[3] : i32, view<4xi32>
+  }
+  scf.if %is_extend {
+    %extends = view.load %state[5] : view<16xi32> -> i32
+    %more = scalar.addi %extends, %one : i32
+    view.store %more, %state[5] : i32, view<16xi32>
+    view.store %zero, %state[1] : i32, view<16xi32>
+    view.store %max_new, %state[9] : i32, view<16xi32>
+    view.store %one, %state[10] : i32, view<16xi32>
+    view.store %length, %state[12] : i32, view<16xi32>
+    view.store %zero, %record[2] : i32, view<4xi32>
+  }
+  scf.if %is_seal {
+    view.store %one, %record[2] : i32, view<4xi32>
+  }
+  kernel.return
+}
+
+command.def public @proto_probe() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  %what = index.constant 0 : index
+  kernel.launch @proto_cache_k(%what, %input, %store) : (index, buffer, buffer)
+  command.return
+}
+
+command.def public @proto_extend() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  %what = index.constant 2 : index
+  kernel.launch @proto_cache_k(%what, %input, %store) : (index, buffer, buffer)
+  command.return
+}
+
+command.def public @proto_seal() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  %what = index.constant 3 : index
+  kernel.launch @proto_cache_k(%what, %input, %store) : (index, buffer, buffer)
+  command.return
+}
+
+// init for the cache test: the ordinary init, then remember the first token and unseal.
+command.def public @proto_init_cache() launch(%input: buffer, %output: buffer, %store: buffer, %side: buffer) {
+  kernel.launch @proto_init_k(%input, %store) : (buffer, buffer)
+  kernel.launch @proto_side_init_k(%side) : (buffer)
+  %what = index.constant 1 : index
+  kernel.launch @proto_cache_k(%what, %input, %store) : (index, buffer, buffer)
+  command.return
+}

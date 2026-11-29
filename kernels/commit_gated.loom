@@ -1,0 +1,64 @@
+// Gated commit of the Gated DeltaNet state (manito-engine): the two official commit kernels with their
+// workgroup counts read from the commit record ON THE DEVICE. A record with 0 accepted rows dispatches
+// nothing, so a window that runs after its request finished cannot touch the committed state.
+// (The official kernels assume at least one row; with a zero count their behaviour is not defined.)
+// Bodies are the official templates of the Qwen3.8-27B program, unchanged.
+
+template.decl @qwen38.gdn_conv_prepare_prefill.parallel_body(%publish_history: i1, %head: index, %token: index, %thread: index, %token_count_data: buffer, %l2_epsilon: f32, %qkv_input: buffer, %conv_weight: buffer, %conv_history: buffer, %next_conv_history: buffer, %qkv_silu: buffer, %qk_inverse_norm: buffer)
+
+template.decl @qwen38.gdn_recurrent_columns.body(%publish_state: i1, %head: index, %column: index, %lane: index, %control: buffer, %qkv: buffer, %inverse_norm: buffer, %alpha: buffer, %beta: buffer, %a: buffer, %bias: buffer, %state: buffer, %output: buffer, %control_origin: offset, %token_begin: index, %state_origin: offset, %next_state_origin: offset)
+
+// Same work as qwen38_gdn_conv_prepare_prefill_parallel[4]; one workgroup row per accepted token (0..4).
+kernel.def export("manito_gdn_conv_commit_gated") @manito_gdn_conv_commit_gated(%gate: buffer) {
+  %origin = index.constant 0 : offset
+  %record = buffer.view %gate[%origin] : buffer -> view<3xi32>
+  %count_i32 = view.load %record[0] : view<3xi32> -> i32
+  %count0 = index.cast %count_i32 : i32 to index
+  %count = index.assume %count0 [range(%count0, 0, 4)] : index
+  %unit = index.constant 1 : index
+  %key_head_count = index.constant 16 : index
+  %workgroup_size = index.constant 256 : index
+  kernel.launch.config workgroups(%key_head_count, %count, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%token_count_data: buffer, %l2_epsilon: f32, %qkv_input: buffer, %conv_weight: buffer, %prior_history: buffer, %conv_history: buffer, %qkv_silu: buffer, %qk_inverse_norm: buffer) {
+  %head0 = kernel.workgroup.id<x> : index
+  %head = index.assume %head0 [range(%head0, 0, 15)] : index
+  %token0 = kernel.workgroup.id<y> : index
+  %token = index.assume %token0 [range(%token0, 0, 3)] : index
+  %thread0 = kernel.workitem.id<x> : index
+  %thread = index.assume %thread0 [range(%thread0, 0, 255)] : index
+  %publish_history = scalar.constant true : i1
+  template.apply<@qwen38.gdn_conv_prepare_prefill.parallel_body>(%publish_history, %head, %token, %thread, %token_count_data, %l2_epsilon, %qkv_input, %conv_weight, %prior_history, %conv_history, %qkv_silu, %qk_inverse_norm) : (i1, index, index, index, buffer, f32, buffer, buffer, buffer, buffer, buffer, buffer)
+  kernel.return
+}
+
+// Same work as qwen38_gdn_recurrent_prefill[4]; dispatched only when at least one row was accepted.
+kernel.def export("manito_gdn_recurrent_commit_gated") @manito_gdn_recurrent_commit_gated(%gate: buffer) {
+  %gate_origin = index.constant 0 : offset
+  %record = buffer.view %gate[%gate_origin] : buffer -> view<3xi32>
+  %count_i32 = view.load %record[0] : view<3xi32> -> i32
+  %count0 = index.cast %count_i32 : i32 to index
+  %count = index.assume %count0 [range(%count0, 0, 4)] : index
+  %unit = index.constant 1 : index
+  %active = index.min %count, %unit : index
+  %column_tile_count = index.constant 4 : index
+  %tiles = index.mul %column_tile_count, %active : index
+  %value_head_count = index.constant 48 : index
+  %workgroup_size = index.constant 128 : index
+  kernel.launch.config workgroups(%value_head_count, %tiles, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%token_count_data: buffer, %qkv_silu: buffer, %qk_inverse_norm: buffer, %alpha: buffer, %beta: buffer, %ssm_a: buffer, %dt_bias: buffer, %state: buffer, %raw_output: buffer) {
+  %value_head0 = kernel.workgroup.id<x> : index
+  %value_head = index.assume %value_head0 [range(%value_head0, 0, 47)] : index
+  %column_tile0 = kernel.workgroup.id<y> : index
+  %thread = kernel.workitem.id<x> : index
+  %columns_per_group = index.constant 32 : index
+  %lanes_per_column = index.constant 4 : index
+  %column_begin = index.mul %column_tile0, %columns_per_group : index
+  %local_column = index.div %thread, %lanes_per_column : index
+  %column_tile = index.add %column_begin, %local_column : index
+  %lane = index.rem %thread, %lanes_per_column : index
+  %publish_state = scalar.constant true : i1
+  %origin = index.constant 0 : offset
+  %token_begin = index.constant 0 : index
+  template.apply<@qwen38.gdn_recurrent_columns.body>(%publish_state, %value_head, %column_tile, %lane, %token_count_data, %qkv_silu, %qk_inverse_norm, %alpha, %beta, %ssm_a, %dt_bias, %state, %raw_output, %origin, %token_begin, %origin, %origin) : (i1, index, index, index, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, buffer, offset, index, offset, offset)
+  kernel.return
+}

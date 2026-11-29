@@ -1,0 +1,62 @@
+// BF16 linear layer for SEVERAL ROWS in one launch (manito-engine): the same arithmetic as
+// @manito_linear_bf16_f32_v16 (kernels/linear/bf16_f32.loom) - one workgroup per (output channel, row), the same
+// lane order and reduction - so each row's result is bit-identical to launching that kernel once per row.
+// Why: the per-row launches (2 projections x rows x 48 recurrent layers) were most of a wide pass's program size
+// (Loom 0.2.0 has a module size limit) and thousands of launches per pass.
+//   input  rows x input_size F32, weight output_size x input_size BF16, output rows x output_size F32
+kernel.def export("manito_linear_bf16_f32_rows") @manito_linear_bf16_f32_rows(%rows: index, %input_size: index, %output_size: index) {
+  %bounded_rows = index.assume %rows [range(%rows, 1, 512)] : index
+  %bounded_output_size = index.assume %output_size [range(%output_size, 1, 65536)] : index
+  %subgroup_size = target.subgroup.size : index
+  %unit = index.constant 1 : index
+  kernel.launch.config workgroups(%bounded_output_size, %bounded_rows, %unit) workgroup_size(%subgroup_size, %unit, %unit) : index
+} launch(%rows: index, %input_size: index, %output_size: index, %input: buffer, %weight: buffer, %output: buffer) {
+  %input_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %input, %weight, %output : buffer, buffer, buffer
+  %bounded_rows = index.assume %rows [range(%rows, 1, 512)] : index
+  %bounded_input_size = index.assume %input_size [range(%input_size, 1024, 32768), multiple_of(%input_size, 1024)] : index
+  %bounded_output_size = index.assume %output_size [range(%output_size, 1, 65536)] : index
+  %subgroup_size = target.subgroup.size : index
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c16 = index.constant 16 : index
+  %chunk = index.mul %subgroup_size, %c16 : index
+  %shift = vector.splati 16 : vector<16xi32>
+  %start = vector.splatf 0.0 : vector<16xf32>
+  %zero = scalar.constant 0.0 : f32
+  %channel0 = kernel.workgroup.id<x> : index
+  %channel = index.assume %channel0 [lt(%channel0, %bounded_output_size)] : index
+  %row0 = kernel.workgroup.id<y> : index
+  %row = index.assume %row0 [lt(%row0, %bounded_rows)] : index
+  %lane = kernel.subgroup.lane.id : index
+  %lane_first = index.mul %lane, %c16 : index
+  %steps = index.div %bounded_input_size, %chunk : index
+  %input_view = buffer.view %input_noalias[%origin] : buffer -> view<[%bounded_rows]x[%bounded_input_size]xf32>
+  %weight_view = buffer.view %weight_noalias[%origin] : buffer -> view<[%bounded_output_size]x[%bounded_input_size]xi16>
+  %total = scf.for %step = [%c0 to %steps step %c1](%acc = %start : vector<16xf32>) -> (vector<16xf32>) {
+    %element0 = index.madd %step, %chunk, %lane_first : index
+    %element_limit = index.add %element0, %c16 : index
+    %fits = index.cmp ule, %element_limit, %bounded_input_size : index
+    %next = scf.if %fits -> (vector<16xf32>) {
+      %bits16 = vector.load %weight_view[%channel, %element0] : view<[%bounded_output_size]x[%bounded_input_size]xi16> -> vector<16xi16>
+      %bits = vector.extui %bits16 : vector<16xi16> to vector<16xi32>
+      %wide = vector.shli %bits, %shift : vector<16xi32>
+      %w = vector.bitcast %wide : vector<16xi32> to vector<16xf32>
+      %x = vector.load %input_view[%row, %element0] : view<[%bounded_rows]x[%bounded_input_size]xf32> -> vector<16xf32>
+      %product = vector.mulf %w, %x : vector<16xf32>
+      %sum = vector.addf %acc, %product : vector<16xf32>
+      scf.yield %sum : vector<16xf32>
+    } else {
+      scf.yield %acc : vector<16xf32>
+    }
+    scf.yield %next : vector<16xf32>
+  }
+  %lane_sum = vector.reduce<addf> %total, %zero : vector<16xf32>, f32
+  %dot = kernel.subgroup.reduce<addf> %lane_sum : f32
+  %is_lane_zero = index.cmp eq, %lane, %c0 : index
+  scf.if %is_lane_zero {
+    %output_view = buffer.view %output_noalias[%origin] : buffer -> view<[%bounded_rows]x[%bounded_output_size]xf32>
+    view.store %dot, %output_view[%row, %channel] : f32, view<[%bounded_rows]x[%bounded_output_size]xf32>
+  }
+  kernel.return
+}

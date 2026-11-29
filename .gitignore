@@ -1,0 +1,9 @@
+/build/
+/third_party/
+/models/
+/engine/draft_vocab/*.json
+!/engine/draft_vocab/nf64k.json
+/engine/check_service/tokenizer.json
+/kernels/tables/*.bin
+*.gguf
+__pycache__/

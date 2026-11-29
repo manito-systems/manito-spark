@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kanban Board</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #f0f1f3;
+    --text: #1f2430;
+    --text-muted: #6b7280;
+    --border: #e2e4e9;
+    --accent: #4f6df5;
+    --accent-soft: #eef1fe;
+    --danger: #e5484d;
+    --shadow: 0 1px 3px rgba(16, 24, 40, 0.08), 0 4px 12px rgba(16, 24, 40, 0.05);
+    --shadow-lift: 0 8px 24px rgba(16, 24, 40, 0.16);
+    --todo: #6b7280;
+    --progress: #f5a623;
+    --done: #22a06b;
+    --radius: 12px;
+  }
+
+  [data-theme="dark"] {
+    --bg: #12141a;
+    --surface: #1c1f27;
+    --surface-2: #242833;
+    --text: #e8eaf0;
+    --text-muted: #9aa1b2;
+    --border: #2e3340;
+    --accent: #7b93ff;
+    --accent-soft: #232a45;
+    --danger: #ff6b6f;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.25);
+    --shadow-lift: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --todo: #9aa1b2;
+    --progress: #ffb84d;
+    --done: #3dd68c;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html { font-size: 16px; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    transition: background 0.3s ease, color 0.3s ease;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.5rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    transition: background 0.3s ease, border-color 0.3s ease;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-weight: 700;
+    font-size: 1.15rem;
+    letter-spacing: -0.02em;
+  }
+
+  .brand .logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), #9b6df5);
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-size: 0.9rem;
+    font-weight: 800;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .btn {
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    border: none;
+    border-radius: 8px;
+    padding: 0.5rem 0.9rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+
+  .btn:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+  .btn:active { transform: translateY(0); }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+
+  .btn-icon {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    justify-content: center;
+    font-size: 1.05rem;
+    border-radius: 10px;
+  }
+
+  /* ---------- Board ---------- */
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1rem;
+    padding: 1.25rem 1.5rem 2rem;
+    max-width: 1200px;
+    margin: 0 auto;
+    align-items: start;
+  }
+
+  .column {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    min-height: 200px;
+    transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.2s ease;
+    box-shadow: var(--shadow);
+  }
+
+  .column.drag-over {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow);
+  }
+
+  .column-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .column-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .column[data-col="todo"] .column-dot { background: var(--todo); }
+  .column[data-col="progress"] .column-dot { background: var(--progress); }
+  .column[data-col="done"] .column-dot { background: var(--done); }
+
+  .column-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .count {
+    margin-left: auto;
+    font-size: 0.75rem;
+    font-weight: 700;
+    background: var(--surface-2);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 0.15rem 0.55rem;
+    min-width: 24px;
+    text-align: center;
+  }
+
+  .task-list {
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    flex: 1;
+    min-height: 80px;
+  }
+
+  .empty-hint {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    padding: 1.2rem 0.5rem;
+    border: 1.5px dashed var(--border);
+    border-radius: 8px;
+    user-select: none;
+  }
+
+  /* ---------- Task card ---------- */
+  .task {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.75rem 0.85rem;
+    cursor: grab;
+    position: relative;
+    animation: cardIn 0.25s ease;
+    transition: box-shadow 0.15s ease, transform 0.15s ease, opacity 0.2s ease, border-color 0.15s ease;
+  }
+
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(6px) scale(0.98); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .task:hover {
+    box-shadow: var(--shadow-lift);
+    transform: translateY(-2px);
+    border-color: var(--accent);
+  }
+
+  .task.dragging {
+    opacity: 0.4;
+    cursor: grabbing;
+    transform: rotate(2deg) scale(1.02);
+  }
+
+  .task.removing {
+    animation: cardOut 0.22s ease forwards;
+  }
+
+  @keyframes cardOut {
+    to { opacity: 0; transform: scale(0.92); }
+  }
+
+  .task-title {
+    font-size: 0.925rem;
+    font-weight: 600;
+    line-height: 1.35;
+    word-break: break-word;
+    padding-right: 2.6rem;
+  }
+
+  .task-desc {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-top: 0.35rem;
+    line-height: 1.45;
+    word-break: break-word;
+    white-space: pre-wrap;
+  }
+
+  .task-meta {
+    margin-top: 0.55rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+  }
+
+  .priority-badge {
+    font-weight: 700;
+    text-transform: capitalize;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .priority-badge.high   { color: var(--danger); border-color: var(--danger); }
+  .priority-badge.medium { color: var(--progress); border-color: var(--progress); }
+  .priority-badge.low    { color: var(--done); border-color: var(--done); }
+
+  .task-actions {
+    position: absolute;
+    top: 0.55rem;
+    right: 0.55rem;
+    display: flex;
+    gap: 0.25rem;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .task:hover .task-actions,
+  .task:focus-within .task-actions { opacity: 1; }
+
+  @media (hover: none) {
+    .task-actions { opacity: 1; }
+  }
+
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 0.8rem;
+    display: grid;
+    place-items: center;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+  }
+  .icon-btn:hover { color: var(--text); transform: scale(1.1); }
+  .icon-btn.danger:hover { color: var(--danger); background: var(--surface); }
+
+  /* ---------- Modal ---------- */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 12, 18, 0.55);
+    backdrop-filter: blur(3px);
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    z-index: 100;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+  }
+  .modal-overlay.open { opacity: 1; pointer-events: auto; }
+
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    width: 100%;
+    max-width: 440px;
+    padding: 1.5rem;
+    box-shadow: var(--shadow-lift);
+    transform: translateY(12px) scale(0.97);
+    transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  .modal-overlay.open .modal { transform: translateY(0) scale(1); }
+
+  .modal h2 {
+    font-size: 1.1rem;
+    margin-bottom: 1rem;
+    letter-spacing: -0.01em;
+  }
+
+  .field { margin-bottom: 0.9rem; }
+
+  .field label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-bottom: 0.35rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .field input, .field textarea, .field select {
+    width: 100%;
+    font: inherit;
+    font-size: 0.9rem;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.55rem 0.7rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    resize: vertical;
+  }
+
+  .field input:focus, .field textarea:focus, .field select:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .field-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1.2rem;
+  }
+
+  /* ---------- Toast ---------- */
+  .toast {
+    position: fixed;
+    bottom: 1.25rem;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--text);
+    color: var(--bg);
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.6rem 1.1rem;
+    border-radius: 999px;
+    box-shadow: var(--shadow-lift);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    z-index: 200;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 820px) {
+    .board {
+      grid-template-columns: 1fr;
+      padding: 1rem;
+      gap: 0.9rem;
+    }
+    .column { min-height: 0; }
+    .task-list { min-height: 40px; }
+    header { padding: 0.85rem 1rem; }
+    .brand span:last-child { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo">K</div>
+    <span>Kanban Board</span>
+  </div>
+  <div class="header-actions">
+    <button class="btn btn-primary" id="newTaskBtn">+ New Task</button>
+    <button class="btn btn-icon" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">🌙</button>
+  </div>
+</header>
+
+<main class="board" id="board">
+  <section class="column" data-col="todo">
+    <div class="column-header">
+      <span class="column-dot"></span>
+      <h2 class="column-title">To Do</h2>
+      <span class="count" data-count="todo">0</span>
+    </div>
+    <div class="task-list" data-list="todo"></div>
+  </section>
+
+  <section class="column" data-col="progress">
+    <div class="column-header">
+      <span class="column-dot"></span>
+      <h2 class="column-title">In Progress</h2>
+      <span class="count" data-count="progress">0</span>
+    </div>
+    <div class="task-list" data-list="progress"></div>
+  </section>
+
+  <section class="column" data-col="done">
+    <div class="column-header">
+      <span class="column-dot"></span>
+      <h2 class="column-title">Done</h2>
+      <span class="count" data-count="done">0</span>
+    </div>
+    <div class="task-list" data-list="done"></div>
+  </section>
+</main>
+
+<!-- Task modal -->
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle">New Task</h2>
+    <form id="taskForm">
+      <div class="field">
+        <label for="taskTitle">Title</label>
+        <input type="text" id="taskTitle" maxlength="120" required placeholder="What needs to be done?">
+      </div>
+      <div class="field">
+        <label for="taskDesc">Description</label>
+        <textarea id="taskDesc" rows="3" maxlength="500" placeholder="Optional details…"></textarea>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="taskPriority">Priority</label>
+          <select id="taskPriority">
+            <option value="low">Low</option>
+            <option value="medium" selected>Medium</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="taskColumn">Column</label>
+          <select id="taskColumn">
+            <option value="todo">To Do</option>
+            <option value="progress">In Progress</option>
+            <option value="done">Done</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="cancelBtn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="saveBtn">Save Task</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "kanban.tasks.v1";
+  const THEME_KEY = "kanban.theme";
+  const COLUMNS = ["todo", "progress", "done"];
+
+  const board = document.getElementById("board");
+  const lists = {};
+  COLUMNS.forEach(c => lists[c] = document.querySelector(`[data-list="${c}"]`));
+
+  const modalOverlay = document.getElementById("modalOverlay");
+  const taskForm = document.getElementById("taskForm");
+  const titleInput = document.getElementById("taskTitle");
+  const descInput = document.getElementById("taskDesc");
+  const priorityInput = document.getElementById("taskPriority");
+  const columnInput = document.getElementById("taskColumn");
+  const modalTitle = document.getElementById("modalTitle");
+  const toast = document.getElementById("toast");
+  const themeToggle = document.getElementById("themeToggle");
+
+  let tasks = [];
+  let editingId = null;
+  let toastTimer = null;
+
+  /* ---------- Persistence ---------- */
+
+  function seedTasks() {
+    const now = Date.now();
+    return [
+      { id: uid(), title: "Review project brief", desc: "Read through the requirements doc and flag any open questions.", priority: "high", column: "todo", createdAt: now },
+      { id: uid(), title: "Sketch wireframes", desc: "Low-fidelity layouts for the dashboard and settings pages.", priority: "medium", column: "todo", createdAt: now },
+      { id: uid(), title: "Set up CI pipeline", desc: "Automate linting and tests on every push.", priority: "medium", column: "progress", createdAt: now },
+      { id: uid(), title: "Write API documentation", desc: "Cover auth, endpoints, and error codes.", priority: "low", column: "progress", createdAt: now },
+      { id: uid(), title: "Fix login redirect bug", desc: "Users were sent to the wrong page after signing in.", priority: "high", column: "done", createdAt: now },
+      { id: uid(), title: "Update color palette", desc: "Aligned brand colors across all components.", priority: "low", column: "done", createdAt: now }
+    ];
+  }
+
+  function loadTasks() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) { /* corrupted storage — fall through */ }
+    const seeded = seedTasks();
+    saveTasks(seeded);
+    return seeded;
+  }
+
+  function saveTasks(data) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (e) { /* storage unavailable — app still works in memory */ }
+  }
+
+  function uid() {
+    return "t_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+  }
+
+  /* ---------- Rendering ---------- */
+
+  function escapeHtml(str) {
+    return str.replace(/[&<>"']/g, ch => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+  }
+
+  function formatDate(ts) {
+    return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  function render() {
+    COLUMNS.forEach(col => {
+      const list = lists[col];
+      const colTasks = tasks.filter(t => t.column === col);
+      list.innerHTML = "";
+
+      if (colTasks.length === 0) {
+        const hint = document.createElement("div");
+        hint.className = "empty-hint";
+        hint.textContent = "Drop tasks here";
+        list.appendChild(hint);
+      } else {
+        colTasks.forEach(task => list.appendChild(buildCard(task)));
+      }
+
+      document.querySelector(`[data-count="${col}"]`).textContent = colTasks.length;
+    });
+  }
+
+  function buildCard(task) {
+    const card = document.createElement("article");
+    card.className = "task";
+    card.draggable = true;
+    card.dataset.id = task.id;
+    card.tabIndex = 0;
+
+    const title = document.createElement("h3");
+    title.className = "task-title";
+    title.textContent = task.title;
+    card.appendChild(title);
+
+    if (task.desc) {
+      const desc = document.createElement("p");
+      desc.className = "task-desc";
+      desc.textContent = task.desc;
+      card.appendChild(desc);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "task-meta";
+    const badge = document.createElement("span");
+    badge.className = "priority-badge " + task.priority;
+    badge.textContent = task.priority;
+    const date = document.createElement("span");
+    date.textContent = formatDate(task.createdAt);
+    meta.appendChild(badge);
+    meta.appendChild(date);
+    card.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "task-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "icon-btn";
+    editBtn.title = "Edit task";
+    editBtn.setAttribute("aria-label", "Edit task");
+    editBtn.textContent = "✎";
+    editBtn.addEventListener("click", () => openModal(task.id));
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "icon-btn danger";
+    delBtn.title = "Delete task";
+    delBtn.setAttribute("aria-label", "Delete task");
+    delBtn.textContent = "✕";
+    delBtn.addEventListener("click", () => deleteTask(task.id, card));
+
+    actions.appendChild(editBtn);
+    actions.appendChild(delBtn);
+    card.appendChild(actions);
+
+    // Drag events
+    card.addEventListener("dragstart", e => {
+      e.dataTransfer.setData("text/plain", task.id);
+      e.dataTransfer.effectAllowed = "move";
+      requestAnimationFrame(() => card.classList.add("dragging"));
+    });
+    card.addEventListener("dragend", () => {
+      card.classList.remove("dragging");
+      clearDragOver();
+    });
+
+    // Keyboard: Enter/Space opens edit
+    card.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openModal(task.id);
+      }
+    });
+
+    return card;
+  }
+
+  /* ---------- CRUD ---------- */
+
+  function openModal(taskId, defaultColumn) {
+    editingId = taskId || null;
+    const task = taskId ? tasks.find(t => t.id === taskId) : null;
+
+    modalTitle.textContent = task ? "Edit Task" : "New Task";
+    titleInput.value = task ? task.title : "";
+    descInput.value = task ? task.desc : "";
+    priorityInput.value = task ? task.priority : "medium";
+    columnInput.value = task ? task.column : (defaultColumn || "todo");
+
+    modalOverlay.classList.add("open");
+    setTimeout(() => titleInput.focus(), 120);
+  }
+
+  function closeModal() {
+    modalOverlay.classList.remove("open");
+    editingId = null;
+  }
+
+  function saveTaskFromForm(e) {
+    e.preventDefault();
+    const title = titleInput.value.trim();
+    if (!title) { titleInput.focus(); return; }
+
+    const data = {
+      title,
+      desc: descInput.value.trim(),
+      priority: priorityInput.value,
+      column: columnInput.value
+    };
+
+    if (editingId) {
+      const task = tasks.find(t => t.id === editingId);
+      if (task) Object.assign(task, data);
+      showToast("Task updated");
+    } else {
+      tasks.push({ id: uid(), createdAt: Date.now(), ...data });
+      showToast("Task created");
+    }
+
+    saveTasks(tasks);
+    render();
+    closeModal();
+  }
+
+  function deleteTask(id, cardEl) {
+    cardEl.classList.add("removing");
+    setTimeout(() => {
+      tasks = tasks.filter(t => t.id !== id);
+      saveTasks(tasks);
+      render();
+      showToast("Task deleted");
+    }, 200);
+  }
+
+  /* ---------- Drag & Drop ---------- */
+
+  function clearDragOver() {
+    document.querySelectorAll(".column.drag-over").forEach(c => c.classList.remove("drag-over"));
+  }
+
+  function getDragAfterElement(list, y) {
+    const cards = [...list.querySelectorAll(".task:not(.dragging)")];
+    let closest = { offset: -Infinity, el: null };
+    cards.forEach(card => {
+      const box = card.getBoundingClientRect();
+      const offset = y - box.top - box.height / 2;
+      if (offset < 0 && offset > closest.offset) closest = { offset, el: card };
+    });
+    return closest.el;
+  }
+
+  document.querySelectorAll(".column").forEach(col => {
+    const list = col.querySelector(".task-list");
+
+    col.addEventListener("dragover", e => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      clearDragOver();
+      col.classList.add("drag-over");
+
+      const dragging = document.querySelector(".task.dragging");
+      if (!dragging) return;
+
+      const afterEl = getDragAfterElement(list, e.clientY);
+      if (afterEl) list.insertBefore(dragging, afterEl);
+      else list.appendChild(dragging);
+    });
+
+    col.addEventListener("dragleave", e => {
+      if (!col.contains(e.relatedTarget)) col.classList.remove("drag-over");
+    });
+
+    col.addEventListener("drop", e => {
+      e.preventDefault();
+      clearDragOver();
+      const id = e.dataTransfer.getData("text/plain");
+      const task = tasks.find(t => t.id === id);
+      if (!task) return;
+
+      // Determine new order from DOM
+      const newOrder = [...list.querySelectorAll(".task")].map(el => el.dataset.id);
+      const colName = col.dataset.col;
+
+      // Rebuild task array preserving new order within this column
+      const moved = tasks.filter(t => t.column === colName && t.id !== id);
+      const others = tasks.filter(t => t.column !== colName);
+      const ordered = newOrder.map(id2 => tasks.find(t => t.id === id2)).filter(Boolean);
+      // Ensure the dragged task is present in ordered (it is, since it's in DOM)
+      tasks = [...others, ...ordered];
+
+      task.column = colName;
+      saveTasks(tasks);
+      render();
+    });
+  });
+
+  /* ---------- Theme ---------- */
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    themeToggle.textContent = theme === "dark" ? "☀️" : "🌙";
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+  }
+
+  function initTheme() {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
+    if (saved === "dark" || saved === "light") { applyTheme(saved); return; }
+    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(prefersDark ? "dark" : "light");
+  }
+
+  themeToggle.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme");
+    applyTheme(current === "dark" ? "light" : "dark");
+  });
+
+  /* ---------- Toast ---------- */
+
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+  }
+
+  /* ---------- Events ---------- */
+
+  document.getElementById("newTaskBtn").addEventListener("click", () => openModal(null, "todo"));
+  document.getElementById("cancelBtn").addEventListener("click", closeModal);
+  taskForm.addEventListener("submit", saveTaskFromForm);
+
+  modalOverlay.addEventListener("click", e => {
+    if (e.target === modalOverlay) closeModal();
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && modalOverlay.classList.contains("open")) closeModal();
+  });
+
+  /* ---------- Init ---------- */
+
+  initTheme();
+  tasks = loadTasks();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,879 @@
+// Device-side control for REPEATED execution (manito-engine): a request is one init program, then the
+// prompt-step program L - 1 times, then the window-block program as many times as the host enqueues.
+// Everything that must survive between executions lives in device buffers; nothing returns to the host.
+//
+// input  (I32): [0] prompt length L, [1] max new tokens, [2] flags (bit 0 = no speculation: every draft is
+//   treated as rejected, the reference stream of the same engine; bit 1 = continue the previous request,
+//   handled by the host: it runs the resume program instead of init and prompt), [3] reserved,
+//   [4 + i] prompt token i.
+// state  (16 x I32): [0] position of the newest committed token (row 0 of the next window)
+//   [1] tokens emitted   [2] active windows run   [3..6] windows whose drafts 0/1/2/3 matched
+//   [7] row of the latest window that carries the next draft's hidden state
+//   [8] prompt tokens consumed by the trunk   [9] max new tokens   [10] active (1) / finished (0)
+//   [11] stop reason: 0 running, 1 max tokens, 2 end-of-sequence token, 3 context capacity
+//   [12] L   [13] tokens emitted by the latest window (0 = it was inactive)   [14] inactive windows run
+//   [15] no-speculation switch (bit 0 of input[2])
+// result (F32, start of the output buffer): [0] emitted, [1] active windows, [2..5] draft-match histogram,
+//   [6] stop reason, [7] inactive windows, [8 + n] token n.
+
+// Start of a request: counters, controls and the first tokens. `control` is the one-token decode
+// record {position, 1, -1} of the prompt phase; the window records start at position L - 1.
+kernel.def export("manito_serve_init_state") @manito_serve_init_state() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %input: buffer, %state: buffer, %control: buffer, %verify_control: buffer, %commit_control: buffer, %head_control0: buffer, %head_control1: buffer, %head_control2: buffer, %head_control3: buffer, %current_token: buffer, %verify_tokens: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %length = view.load %input_view[0] : view<[%words]xi32> -> i32
+  %max_new = view.load %input_view[1] : view<[%words]xi32> -> i32
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %two = scalar.constant 2 : i32
+  %three = scalar.constant 3 : i32
+  %four = scalar.constant 4 : i32
+  %none = scalar.constant -1 : i32
+  %last = scalar.subi %length, %one : i32
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c16 = index.constant 16 : index
+  scf.for %i = [%c0 to %c16 step %c1] {
+    view.store %zero, %state_view[%i] : i32, view<16xi32>
+  }
+  view.store %last, %state_view[0] : i32, view<16xi32>
+  view.store %max_new, %state_view[9] : i32, view<16xi32>
+  view.store %one, %state_view[10] : i32, view<16xi32>
+  view.store %length, %state_view[12] : i32, view<16xi32>
+  %flags = view.load %input_view[2] : view<[%words]xi32> -> i32
+  %speculation = scalar.andi %flags, %one : i32
+  view.store %speculation, %state_view[15] : i32, view<16xi32>
+  %control_view = buffer.view %control[%origin] : buffer -> view<3xi32>
+  view.store %zero, %control_view[0] : i32, view<3xi32>
+  view.store %one, %control_view[1] : i32, view<3xi32>
+  view.store %none, %control_view[2] : i32, view<3xi32>
+  %verify_view = buffer.view %verify_control[%origin] : buffer -> view<3xi32>
+  view.store %four, %verify_view[0] : i32, view<3xi32>
+  view.store %last, %verify_view[1] : i32, view<3xi32>
+  view.store %none, %verify_view[2] : i32, view<3xi32>
+  %commit_view = buffer.view %commit_control[%origin] : buffer -> view<3xi32>
+  view.store %zero, %commit_view[0] : i32, view<3xi32>
+  view.store %last, %commit_view[1] : i32, view<3xi32>
+  view.store %none, %commit_view[2] : i32, view<3xi32>
+  %position1 = scalar.addi %last, %one : i32
+  %position2 = scalar.addi %last, %two : i32
+  %position3 = scalar.addi %last, %three : i32
+  %head_view0 = buffer.view %head_control0[%origin] : buffer -> view<3xi32>
+  view.store %last, %head_view0[0] : i32, view<3xi32>
+  view.store %one, %head_view0[1] : i32, view<3xi32>
+  view.store %none, %head_view0[2] : i32, view<3xi32>
+  %head_view1 = buffer.view %head_control1[%origin] : buffer -> view<3xi32>
+  view.store %position1, %head_view1[0] : i32, view<3xi32>
+  view.store %one, %head_view1[1] : i32, view<3xi32>
+  view.store %none, %head_view1[2] : i32, view<3xi32>
+  %head_view2 = buffer.view %head_control2[%origin] : buffer -> view<3xi32>
+  view.store %position2, %head_view2[0] : i32, view<3xi32>
+  view.store %one, %head_view2[1] : i32, view<3xi32>
+  view.store %none, %head_view2[2] : i32, view<3xi32>
+  %head_view3 = buffer.view %head_control3[%origin] : buffer -> view<3xi32>
+  view.store %position3, %head_view3[0] : i32, view<3xi32>
+  view.store %one, %head_view3[1] : i32, view<3xi32>
+  view.store %none, %head_view3[2] : i32, view<3xi32>
+  %first_token = view.load %input_view[4] : view<[%words]xi32> -> i32
+  %current_view = buffer.view %current_token[%origin] : buffer -> view<1xi32>
+  view.store %first_token, %current_view[0] : i32, view<1xi32>
+  %last_cast = index.cast %last : i32 to index
+  %last_slot0 = index.add %last_cast, %c4 : index
+  %last_fits = index.cmp ult, %last_slot0, %words : index
+  scf.if %last_fits {
+    %last_token = view.load %input_view[%last_slot0] : view<[%words]xi32> -> i32
+    %tokens_view = buffer.view %verify_tokens[%origin] : buffer -> view<4xi32>
+    view.store %last_token, %tokens_view[0] : i32, view<4xi32>
+  }
+  kernel.return
+}
+
+// Continue a request that stopped at its token budget: the state of the device root is exactly the state
+// after the last emitted token, so generation resumes there with a new budget of input[1] more tokens
+// (bounded by the token log). A request that ended with an end token or at the context limit stays
+// finished. input[2] bit 0 selects speculation for the continuation as in a new request.
+kernel.def export("manito_serve_resume_state") @manito_serve_resume_state() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%output_capacity: index, %input: buffer, %state: buffer) {
+  %origin = index.constant 0 : offset
+  %input_view = buffer.view %input[%origin] : buffer -> view<4xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %more = view.load %input_view[1] : view<4xi32> -> i32
+  %flags = view.load %input_view[2] : view<4xi32> -> i32
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %eight = scalar.constant 8 : i32
+  %reason = view.load %state_view[11] : view<16xi32> -> i32
+  %emitted = view.load %state_view[1] : view<16xi32> -> i32
+  %capacity = index.cast %output_capacity : index to i32
+  %log_capacity = scalar.subi %capacity, %eight : i32
+  %wanted = scalar.addi %emitted, %more : i32
+  %fits = scalar.cmpi sle, %wanted, %log_capacity : i32
+  %budget = scf.select %fits, %wanted, %log_capacity : i32
+  %stopped_at_budget = scalar.cmpi eq, %reason, %one : i32
+  %room = scalar.cmpi sgt, %budget, %emitted : i32
+  %resume = scalar.andi %stopped_at_budget, %room : i1
+  scf.if %resume {
+    %speculation = scalar.andi %flags, %one : i32
+    view.store %budget, %state_view[9] : i32, view<16xi32>
+    view.store %one, %state_view[10] : i32, view<16xi32>
+    view.store %zero, %state_view[11] : i32, view<16xi32>
+    view.store %speculation, %state_view[15] : i32, view<16xi32>
+  }
+  kernel.return
+}
+
+// End of one prompt step: the trunk has consumed prompt token q. Advance to token q + 1 (it becomes
+// `current_token`, and the decode position follows).
+kernel.def export("manito_serve_prompt_advance") @manito_serve_prompt_advance() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %input: buffer, %state: buffer, %control: buffer, %current_token: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %consumed = view.load %state_view[8] : view<16xi32> -> i32
+  %one = scalar.constant 1 : i32
+  %next = scalar.addi %consumed, %one : i32
+  view.store %next, %state_view[8] : i32, view<16xi32>
+  %control_view = buffer.view %control[%origin] : buffer -> view<3xi32>
+  view.store %next, %control_view[0] : i32, view<3xi32>
+  %next_cast = index.cast %next : i32 to index
+  %slot = index.add %next_cast, %c4 : index
+  %fits = index.cmp ult, %slot, %words : index
+  scf.if %fits {
+    %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+    %current_view = buffer.view %current_token[%origin] : buffer -> view<1xi32>
+    view.store %token, %current_view[0] : i32, view<1xi32>
+  }
+  kernel.return
+}
+
+// Acceptance with termination. tokens[1..3] = drafts, predictions[r] = the trunk's greedy token after row r.
+// While active: m = longest matching draft prefix; the window may emit predictions[0..m]; it emits
+// e = min(m + 1, remaining budget) of them, cut after the first end-of-sequence token. Rows 0..e-1 are
+// committed (commit_control = {e, position, -1}), the next row 0 is predictions[e - 1] at position + e,
+// and the hidden state of row e - 1 carries to the next draft. The request finishes when the budget is
+// used, an end token was emitted, or the context cannot hold another window. An inactive window changes
+// nothing but its counter (the commit record is cleared separately after every commit).
+kernel.def export("manito_serve_accept") @manito_serve_accept() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%output_capacity: index, %end_token0: index, %end_token1: index, %context_capacity: index, %force_reject: index, %tokens: buffer, %predictions: buffer, %state: buffer, %verify_control: buffer, %commit_control: buffer, %head_control0: buffer, %head_control1: buffer, %head_control2: buffer, %head_control3: buffer, %output: buffer) {
+  %origin = index.constant 0 : offset
+  %capacity = index.assume %output_capacity [range(%output_capacity, 16, 16777216)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c4 = index.constant 4 : index
+  %c8 = index.constant 8 : index
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %two = scalar.constant 2 : i32
+  %three = scalar.constant 3 : i32
+  %four = scalar.constant 4 : i32
+  %eight = scalar.constant 8 : i32
+  %none = scalar.constant -1 : i32
+  %token_view = buffer.view %tokens[%origin] : buffer -> view<4xi32>
+  %prediction_view = buffer.view %predictions[%origin] : buffer -> view<4xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %output_view = buffer.view %output[%origin] : buffer -> view<[%capacity]xf32>
+  %active = view.load %state_view[10] : view<16xi32> -> i32
+  %is_active = scalar.cmpi ne, %active, %zero : i32
+  scf.if %is_active {
+    %draft1 = view.load %token_view[1] : view<4xi32> -> i32
+    %draft2 = view.load %token_view[2] : view<4xi32> -> i32
+    %draft3 = view.load %token_view[3] : view<4xi32> -> i32
+    %prediction0 = view.load %prediction_view[0] : view<4xi32> -> i32
+    %prediction1 = view.load %prediction_view[1] : view<4xi32> -> i32
+    %prediction2 = view.load %prediction_view[2] : view<4xi32> -> i32
+    %prediction3 = view.load %prediction_view[3] : view<4xi32> -> i32
+    %speculate_program = index.cmp eq, %force_reject, %c0 : index
+    %request_flags = view.load %state_view[15] : view<16xi32> -> i32
+    %speculate_request = scalar.cmpi eq, %request_flags, %zero : i32
+    %speculate = scalar.andi %speculate_program, %speculate_request : i1
+    %match1_raw = scalar.cmpi eq, %draft1, %prediction0 : i32
+    %match1 = scalar.andi %match1_raw, %speculate : i1
+    %match2_alone = scalar.cmpi eq, %draft2, %prediction1 : i32
+    %match3_alone = scalar.cmpi eq, %draft3, %prediction2 : i32
+    %match2 = scalar.andi %match1, %match2_alone : i1
+    %match3 = scalar.andi %match2, %match3_alone : i1
+    %count1 = scalar.extui %match1 : i1 to i32
+    %count2 = scalar.extui %match2 : i1 to i32
+    %count3 = scalar.extui %match3 : i1 to i32
+    %count12 = scalar.addi %count1, %count2 : i32
+    %matched = scalar.addi %count12, %count3 : i32
+    %position = view.load %state_view[0] : view<16xi32> -> i32
+    %emitted = view.load %state_view[1] : view<16xi32> -> i32
+    %windows = view.load %state_view[2] : view<16xi32> -> i32
+    %max_new = view.load %state_view[9] : view<16xi32> -> i32
+    %remaining = scalar.subi %max_new, %emitted : i32
+    %available = scalar.addi %matched, %one : i32
+    %within_budget = scalar.cmpi sle, %available, %remaining : i32
+    %budgeted = scf.select %within_budget, %available, %remaining : i32
+    // first end-of-sequence token among the tokens this window may emit
+    %end0 = index.cast %end_token0 : index to i32
+    %end1 = index.cast %end_token1 : index to i32
+    %p0_end_a = scalar.cmpi eq, %prediction0, %end0 : i32
+    %p0_end_b = scalar.cmpi eq, %prediction0, %end1 : i32
+    %p0_end = scalar.ori %p0_end_a, %p0_end_b : i1
+    %p1_end_a = scalar.cmpi eq, %prediction1, %end0 : i32
+    %p1_end_b = scalar.cmpi eq, %prediction1, %end1 : i32
+    %p1_end = scalar.ori %p1_end_a, %p1_end_b : i1
+    %p2_end_a = scalar.cmpi eq, %prediction2, %end0 : i32
+    %p2_end_b = scalar.cmpi eq, %prediction2, %end1 : i32
+    %p2_end = scalar.ori %p2_end_a, %p2_end_b : i1
+    %p3_end_a = scalar.cmpi eq, %prediction3, %end0 : i32
+    %p3_end_b = scalar.cmpi eq, %prediction3, %end1 : i32
+    %p3_end = scalar.ori %p3_end_a, %p3_end_b : i1
+    %cut3 = scf.select %p3_end, %four, %eight : i32
+    %cut2 = scf.select %p2_end, %three, %cut3 : i32
+    %cut1 = scf.select %p1_end, %two, %cut2 : i32
+    %cut = scf.select %p0_end, %one, %cut1 : i32
+    %ends_here = scalar.cmpi sle, %cut, %budgeted : i32
+    %count = scf.select %ends_here, %cut, %budgeted : i32
+    %count_cast = index.cast %count : i32 to index
+    %count_index = index.assume %count_cast [range(%count_cast, 1, 4)] : index
+    %last_row = index.sub %count_index, %c1 : index
+    %next_token = view.load %prediction_view[%last_row] : view<4xi32> -> i32
+    %emitted_cast = index.cast %emitted : i32 to index
+    %emitted_index = index.assume %emitted_cast [range(%emitted_cast, 0, 16777200)] : index
+    %first = index.add %emitted_index, %c8 : index
+    scf.for %j = [%c0 to %count_index step %c1] {
+      %value = view.load %prediction_view[%j] : view<4xi32> -> i32
+      %value_f = scalar.sitofp %value : i32 to f32
+      %slot = index.add %first, %j : index
+      %fits = index.cmp ult, %slot, %capacity : index
+      scf.if %fits {
+        view.store %value_f, %output_view[%slot] : f32, view<[%capacity]xf32>
+      }
+    }
+    %new_emitted = scalar.addi %emitted, %count : i32
+    %new_position = scalar.addi %position, %count : i32
+    %new_windows = scalar.addi %windows, %one : i32
+    %budget_used = scalar.cmpi sge, %new_emitted, %max_new : i32
+    %context = index.cast %context_capacity : index to i32
+    %needed = scalar.addi %new_position, %eight : i32
+    %context_full = scalar.cmpi sgt, %needed, %context : i32
+    %reason_context = scf.select %context_full, %three, %zero : i32
+    %reason_budget = scf.select %budget_used, %one, %reason_context : i32
+    %reason = scf.select %ends_here, %two, %reason_budget : i32
+    %stops = scalar.cmpi ne, %reason, %zero : i32
+    %still_active = scf.select %stops, %zero, %one : i32
+    view.store %new_position, %state_view[0] : i32, view<16xi32>
+    view.store %new_emitted, %state_view[1] : i32, view<16xi32>
+    view.store %new_windows, %state_view[2] : i32, view<16xi32>
+    %matched_cast = index.cast %matched : i32 to index
+    %matched_index = index.assume %matched_cast [range(%matched_cast, 0, 3)] : index
+    %bucket0 = index.add %matched_index, %c3 : index
+    %bucket = index.assume %bucket0 [range(%bucket0, 3, 6)] : index
+    %bucket_count = view.load %state_view[%bucket] : view<16xi32> -> i32
+    %new_bucket_count = scalar.addi %bucket_count, %one : i32
+    view.store %new_bucket_count, %state_view[%bucket] : i32, view<16xi32>
+    %last_row_i32 = scalar.subi %count, %one : i32
+    view.store %last_row_i32, %state_view[7] : i32, view<16xi32>
+    view.store %still_active, %state_view[10] : i32, view<16xi32>
+    view.store %reason, %state_view[11] : i32, view<16xi32>
+    view.store %count, %state_view[13] : i32, view<16xi32>
+    %commit_view = buffer.view %commit_control[%origin] : buffer -> view<3xi32>
+    view.store %count, %commit_view[0] : i32, view<3xi32>
+    view.store %position, %commit_view[1] : i32, view<3xi32>
+    view.store %none, %commit_view[2] : i32, view<3xi32>
+    %verify_view = buffer.view %verify_control[%origin] : buffer -> view<3xi32>
+    view.store %four, %verify_view[0] : i32, view<3xi32>
+    view.store %new_position, %verify_view[1] : i32, view<3xi32>
+    view.store %none, %verify_view[2] : i32, view<3xi32>
+    %head_position1 = scalar.addi %new_position, %one : i32
+    %head_position2 = scalar.addi %new_position, %two : i32
+    %head_position3 = scalar.addi %new_position, %three : i32
+    %head_view0 = buffer.view %head_control0[%origin] : buffer -> view<3xi32>
+    view.store %new_position, %head_view0[0] : i32, view<3xi32>
+    %head_view1 = buffer.view %head_control1[%origin] : buffer -> view<3xi32>
+    view.store %head_position1, %head_view1[0] : i32, view<3xi32>
+    %head_view2 = buffer.view %head_control2[%origin] : buffer -> view<3xi32>
+    view.store %head_position2, %head_view2[0] : i32, view<3xi32>
+    %head_view3 = buffer.view %head_control3[%origin] : buffer -> view<3xi32>
+    view.store %head_position3, %head_view3[0] : i32, view<3xi32>
+    view.store %next_token, %token_view[0] : i32, view<4xi32>
+    %new_emitted_f = scalar.sitofp %new_emitted : i32 to f32
+    %new_windows_f = scalar.sitofp %new_windows : i32 to f32
+    %new_bucket_count_f = scalar.sitofp %new_bucket_count : i32 to f32
+    %reason_f = scalar.sitofp %reason : i32 to f32
+    view.store %new_emitted_f, %output_view[0] : f32, view<[%capacity]xf32>
+    view.store %new_windows_f, %output_view[1] : f32, view<[%capacity]xf32>
+    %histogram0 = index.add %matched_index, %c2 : index
+    %histogram = index.assume %histogram0 [range(%histogram0, 2, 5)] : index
+    view.store %new_bucket_count_f, %output_view[%histogram] : f32, view<[%capacity]xf32>
+    view.store %reason_f, %output_view[6] : f32, view<[%capacity]xf32>
+  } else {
+    %inactive = view.load %state_view[14] : view<16xi32> -> i32
+    %new_inactive = scalar.addi %inactive, %one : i32
+    view.store %new_inactive, %state_view[14] : i32, view<16xi32>
+    view.store %zero, %state_view[13] : i32, view<16xi32>
+    %new_inactive_f = scalar.sitofp %new_inactive : i32 to f32
+    view.store %new_inactive_f, %output_view[7] : f32, view<[%capacity]xf32>
+  }
+  kernel.return
+}
+
+// Copies the carrying row (state[7]) of a 4 x 5120 F32 matrix to `target`, but only after a window that
+// emitted tokens (state[13] > 0); an inactive window leaves the carry untouched.
+kernel.def export("manito_serve_gather") @manito_serve_gather() {
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c256 = index.constant 256 : index
+  kernel.launch.config workgroups(%c2, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+} launch(%state: buffer, %rows: buffer, %target: buffer) {
+  %origin = index.constant 0 : offset
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %width = index.constant 5120 : index
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %emitted = view.load %state_view[13] : view<16xi32> -> i32
+  %zero = scalar.constant 0 : i32
+  %window_active = scalar.cmpi sgt, %emitted, %zero : i32
+  %row_i32 = view.load %state_view[7] : view<16xi32> -> i32
+  %row_cast = index.cast %row_i32 : i32 to index
+  %row = index.assume %row_cast [range(%row_cast, 0, 3)] : index
+  %group = kernel.workgroup.id<x> : index
+  %item = kernel.workitem.id<x> : index
+  %slot = index.madd %group, %c256, %item : index
+  %first = index.mul %slot, %c16 : index
+  %limit = index.add %first, %c16 : index
+  %inside = index.cmp ule, %limit, %width : index
+  %fits = scalar.andi %inside, %window_active : i1
+  scf.if %fits {
+    %source_view = buffer.view %rows[%origin] : buffer -> view<20480xf32>
+    %target_view = buffer.view %target[%origin] : buffer -> view<5120xf32>
+    %source0 = index.madd %row, %width, %first : index
+    %source = index.assume %source0 [range(%source0, 0, 20464)] : index
+    %values = vector.load %source_view[%source] : view<20480xf32> -> vector<16xf32>
+    vector.store %values, %target_view[%first] : vector<16xf32>, view<5120xf32>
+  }
+  kernel.return
+}
+
+// After each window's commit: no rows remain to commit until the next acceptance says so.
+kernel.def export("manito_serve_clear_commit") @manito_serve_clear_commit() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%commit_control: buffer) {
+  %origin = index.constant 0 : offset
+  %view = buffer.view %commit_control[%origin] : buffer -> view<3xi32>
+  %zero = scalar.constant 0 : i32
+  view.store %zero, %view[0] : i32, view<3xi32>
+  kernel.return
+}
+
+// ---- prompt processing 4 tokens at a time (engine/gen_serve.py @manito_serve_prompt4) ---------------
+// Start of a 4-token prompt step: the next four prompt tokens q..q+3 (q = state[8]) go to `tokens`, the
+// rows/commit record becomes {4, q, -1} and the four NextN records {q + r, 1, -1}.
+kernel.def export("manito_serve_prompt4_begin") @manito_serve_prompt4_begin() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %input: buffer, %state: buffer, %tokens: buffer, %rows_control: buffer, %commit_record: buffer, %head0: buffer, %head1: buffer, %head2: buffer, %head3: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %tokens_view = buffer.view %tokens[%origin] : buffer -> view<4xi32>
+  %consumed = view.load %state_view[8] : view<16xi32> -> i32
+  %one = scalar.constant 1 : i32
+  %two = scalar.constant 2 : i32
+  %three = scalar.constant 3 : i32
+  %four = scalar.constant 4 : i32
+  %none = scalar.constant -1 : i32
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %base0 = index.cast %consumed : i32 to index
+  %base = index.add %base0, %c4 : index
+  scf.for %r = [%c0 to %c4 step %step] {
+    %slot = index.add %base, %r : index
+    %fits = index.cmp ult, %slot, %words : index
+    scf.if %fits {
+      %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+      view.store %token, %tokens_view[%r] : i32, view<4xi32>
+    }
+  }
+  %rows_view = buffer.view %rows_control[%origin] : buffer -> view<3xi32>
+  view.store %four, %rows_view[0] : i32, view<3xi32>
+  view.store %consumed, %rows_view[1] : i32, view<3xi32>
+  view.store %none, %rows_view[2] : i32, view<3xi32>
+  %commit_view = buffer.view %commit_record[%origin] : buffer -> view<3xi32>
+  view.store %four, %commit_view[0] : i32, view<3xi32>
+  view.store %consumed, %commit_view[1] : i32, view<3xi32>
+  view.store %none, %commit_view[2] : i32, view<3xi32>
+  %p1 = scalar.addi %consumed, %one : i32
+  %p2 = scalar.addi %consumed, %two : i32
+  %p3 = scalar.addi %consumed, %three : i32
+  %h0 = buffer.view %head0[%origin] : buffer -> view<3xi32>
+  view.store %consumed, %h0[0] : i32, view<3xi32>
+  view.store %one, %h0[1] : i32, view<3xi32>
+  view.store %none, %h0[2] : i32, view<3xi32>
+  %h1 = buffer.view %head1[%origin] : buffer -> view<3xi32>
+  view.store %p1, %h1[0] : i32, view<3xi32>
+  view.store %one, %h1[1] : i32, view<3xi32>
+  view.store %none, %h1[2] : i32, view<3xi32>
+  %h2 = buffer.view %head2[%origin] : buffer -> view<3xi32>
+  view.store %p2, %h2[0] : i32, view<3xi32>
+  view.store %one, %h2[1] : i32, view<3xi32>
+  view.store %none, %h2[2] : i32, view<3xi32>
+  %h3 = buffer.view %head3[%origin] : buffer -> view<3xi32>
+  view.store %p3, %h3[0] : i32, view<3xi32>
+  view.store %one, %h3[1] : i32, view<3xi32>
+  view.store %none, %h3[2] : i32, view<3xi32>
+  kernel.return
+}
+
+// End of a 4-token prompt step: four more tokens consumed; the one-token record and `current_token` follow.
+kernel.def export("manito_serve_prompt4_end") @manito_serve_prompt4_end() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %input: buffer, %state: buffer, %control: buffer, %current_token: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %consumed = view.load %state_view[8] : view<16xi32> -> i32
+  %four = scalar.constant 4 : i32
+  %next = scalar.addi %consumed, %four : i32
+  view.store %next, %state_view[8] : i32, view<16xi32>
+  %control_view = buffer.view %control[%origin] : buffer -> view<3xi32>
+  view.store %next, %control_view[0] : i32, view<3xi32>
+  %next_cast = index.cast %next : i32 to index
+  %slot = index.add %next_cast, %c4 : index
+  %fits = index.cmp ult, %slot, %words : index
+  scf.if %fits {
+    %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+    %current_view = buffer.view %current_token[%origin] : buffer -> view<1xi32>
+    view.store %token, %current_view[0] : i32, view<1xi32>
+  }
+  kernel.return
+}
+
+// Copies row 3 of 4 x 5120 F32 to `target` (the hidden state that carries to the next step).
+kernel.def export("manito_serve_take_last_row") @manito_serve_take_last_row() {
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c256 = index.constant 256 : index
+  kernel.launch.config workgroups(%c2, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+} launch(%rows: buffer, %target: buffer) {
+  %origin = index.constant 0 : offset
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %width = index.constant 5120 : index
+  %row_base = index.constant 15360 : index
+  %group = kernel.workgroup.id<x> : index
+  %item = kernel.workitem.id<x> : index
+  %slot = index.madd %group, %c256, %item : index
+  %first = index.mul %slot, %c16 : index
+  %limit = index.add %first, %c16 : index
+  %fits = index.cmp ule, %limit, %width : index
+  scf.if %fits {
+    %source_view = buffer.view %rows[%origin] : buffer -> view<20480xf32>
+    %target_view = buffer.view %target[%origin] : buffer -> view<5120xf32>
+    %source0 = index.add %row_base, %first : index
+    %source = index.assume %source0 [range(%source0, 15360, 20464), multiple_of(%source0, 16)] : index
+    %bounded_first = index.assume %first [range(%first, 0, 5104), multiple_of(%first, 16)] : index
+    %values = vector.load %source_view[%source] : view<20480xf32> -> vector<16xf32>
+    vector.store %values, %target_view[%bounded_first] : vector<16xf32>, view<5120xf32>
+  }
+  kernel.return
+}
+
+// ---- prompt processing N tokens at a time, any N (engine/gen_serve.py --prefill-rows) -----------------
+// Start: the next `count` prompt tokens q.. (q = state[8]) go to `tokens`, the pass record becomes
+// {count, q, -1}, and NextN record r (at byte r * 4096 of `heads`) becomes {q + r, 1, -1}.
+kernel.def export("manito_serve_promptn_begin") @manito_serve_promptn_begin() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %count: index, %input: buffer, %state: buffer, %tokens: buffer, %rows_control: buffer, %heads: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %n = index.assume %count [range(%count, 1, 512)] : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %tokens_view = buffer.view %tokens[%origin] : buffer -> view<[%n]xi32>
+  %c1024 = index.constant 1024 : index
+  %head_words = index.mul %n, %c1024 : index
+  %heads_view = buffer.view %heads[%origin] : buffer -> view<[%head_words]xi32>
+  %consumed = view.load %state_view[8] : view<16xi32> -> i32
+  %one = scalar.constant 1 : i32
+  %none = scalar.constant -1 : i32
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %base0 = index.cast %consumed : i32 to index
+  %base = index.add %base0, %c4 : index
+  scf.for %r = [%c0 to %n step %step] {
+    %slot = index.add %base, %r : index
+    %fits = index.cmp ult, %slot, %words : index
+    scf.if %fits {
+      %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+      view.store %token, %tokens_view[%r] : i32, view<[%n]xi32>
+    }
+    %r_i32 = index.cast %r : index to i32
+    %position = scalar.addi %consumed, %r_i32 : i32
+    %first = index.mul %r, %c1024 : index
+    %second = index.add %first, %step : index
+    %third = index.add %first, %c2 : index
+    view.store %position, %heads_view[%first] : i32, view<[%head_words]xi32>
+    view.store %one, %heads_view[%second] : i32, view<[%head_words]xi32>
+    view.store %none, %heads_view[%third] : i32, view<[%head_words]xi32>
+  }
+  %count_i32 = index.cast %n : index to i32
+  %rows_view = buffer.view %rows_control[%origin] : buffer -> view<3xi32>
+  view.store %count_i32, %rows_view[0] : i32, view<3xi32>
+  view.store %consumed, %rows_view[1] : i32, view<3xi32>
+  view.store %none, %rows_view[2] : i32, view<3xi32>
+  kernel.return
+}
+
+// End: `count` more prompt tokens consumed; the one-token record and `current_token` follow.
+kernel.def export("manito_serve_promptn_end") @manito_serve_promptn_end() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %count: index, %input: buffer, %state: buffer, %control: buffer, %current_token: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %n = index.assume %count [range(%count, 1, 512)] : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %consumed = view.load %state_view[8] : view<16xi32> -> i32
+  %count_i32 = index.cast %n : index to i32
+  %next = scalar.addi %consumed, %count_i32 : i32
+  view.store %next, %state_view[8] : i32, view<16xi32>
+  %control_view = buffer.view %control[%origin] : buffer -> view<3xi32>
+  view.store %next, %control_view[0] : i32, view<3xi32>
+  %next_cast = index.cast %next : i32 to index
+  %slot = index.add %next_cast, %c4 : index
+  %fits = index.cmp ult, %slot, %words : index
+  scf.if %fits {
+    %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+    %current_view = buffer.view %current_token[%origin] : buffer -> view<1xi32>
+    view.store %token, %current_view[0] : i32, view<1xi32>
+  }
+  kernel.return
+}
+
+// Copies row `row` of rows x 5120 F32 to `target`.
+kernel.def export("manito_serve_take_row") @manito_serve_take_row() {
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c256 = index.constant 256 : index
+  kernel.launch.config workgroups(%c2, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+} launch(%row: index, %rows: buffer, %target: buffer) {
+  %origin = index.constant 0 : offset
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %width = index.constant 5120 : index
+  %r = index.assume %row [range(%row, 0, 511)] : index
+  %group = kernel.workgroup.id<x> : index
+  %item = kernel.workitem.id<x> : index
+  %slot = index.madd %group, %c256, %item : index
+  %first = index.mul %slot, %c16 : index
+  %limit = index.add %first, %c16 : index
+  %fits = index.cmp ule, %limit, %width : index
+  scf.if %fits {
+    %source_view = buffer.view %rows[%origin] : buffer -> view<2621440xf32>
+    %target_view = buffer.view %target[%origin] : buffer -> view<5120xf32>
+    %source0 = index.madd %r, %width, %first : index
+    %source = index.assume %source0 [range(%source0, 0, 2621424), multiple_of(%source0, 16)] : index
+    %bounded_first = index.assume %first [range(%first, 0, 5104), multiple_of(%first, 16)] : index
+    %values = vector.load %source_view[%source] : view<2621440xf32> -> vector<16xf32>
+    vector.store %values, %target_view[%bounded_first] : vector<16xf32>, view<5120xf32>
+  }
+  kernel.return
+}
+
+// ---- prompt cache: continue from the state a previous request left on the device ----------------------
+// `context` (I32 per position) holds the token of every position the state knows: the prompt of the last
+// request and everything generated after it. `probe` record (I32): [0] match (1 = the new request starts with
+// exactly the tokens of positions 0..P, P = position of the newest committed token), [1] P, [2] sealed (1 = the
+// previous request ran to its end; anything else means its state cannot be trusted), [3] magic.
+// A new request M tokens long can reuse the state when sealed, magic is set, M - 1 >= P and tokens 0..P agree:
+// then only tokens P..M-2 go through the prompt programs (token P is the one the trunk has not consumed yet).
+
+// Compare the new request with the context. Writes probe[0] and probe[1]; touches nothing else.
+kernel.def export("manito_serve_probe") @manito_serve_probe() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %context_capacity: index, %input: buffer, %state: buffer, %context: buffer, %probe: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %capacity = index.assume %context_capacity [range(%context_capacity, 16, 1048576)] : index
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %context_view = buffer.view %context[%origin] : buffer -> view<[%capacity]xi32>
+  %probe_view = buffer.view %probe[%origin] : buffer -> view<4xi32>
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %magic = scalar.constant 1296979249 : i32
+  %length = view.load %input_view[0] : view<[%words]xi32> -> i32
+  %flags = view.load %input_view[2] : view<[%words]xi32> -> i32
+  %position = view.load %state_view[0] : view<16xi32> -> i32
+  %sealed = view.load %probe_view[2] : view<4xi32> -> i32
+  %stored_magic = view.load %probe_view[3] : view<4xi32> -> i32
+  %eight = scalar.constant 8 : i32
+  %no_cache = scalar.andi %flags, %eight : i32
+  %allowed = scalar.cmpi eq, %no_cache, %zero : i32
+  %is_sealed = scalar.cmpi eq, %sealed, %one : i32
+  %has_magic = scalar.cmpi eq, %stored_magic, %magic : i32
+  %last = scalar.subi %length, %one : i32
+  %reaches = scalar.cmpi sge, %last, %position : i32
+  %nonnegative = scalar.cmpi sge, %position, %zero : i32
+  %capacity_i32 = index.cast %capacity : index to i32
+  %inside = scalar.cmpi slt, %position, %capacity_i32 : i32
+  %ok_a = scalar.andi %allowed, %is_sealed : i1
+  %ok_b = scalar.andi %has_magic, %reaches : i1
+  %ok_c = scalar.andi %nonnegative, %inside : i1
+  %ok_ab = scalar.andi %ok_a, %ok_b : i1
+  %candidate = scalar.andi %ok_ab, %ok_c : i1
+  %matched = scf.if %candidate -> (i32) {
+    %count_i32 = scalar.addi %position, %one : i32
+    %count0 = index.cast %count_i32 : i32 to index
+    %count = index.assume %count0 [range(%count0, 1, %capacity)] : index
+    %equal = scf.for %i = [%c0 to %count step %step](%all = %one : i32) -> (i32) {
+      %slot = index.add %i, %c4 : index
+      %fits = index.cmp ult, %slot, %words : index
+      %same = scf.if %fits -> (i32) {
+        %new_token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+        %old_token = view.load %context_view[%i] : view<[%capacity]xi32> -> i32
+        %is_same = scalar.cmpi eq, %new_token, %old_token : i32
+        %as_i32 = scalar.extui %is_same : i1 to i32
+        scf.yield %as_i32 : i32
+      } else {
+        scf.yield %zero : i32
+      }
+      %next = scalar.andi %all, %same : i32
+      scf.yield %next : i32
+    }
+    scf.yield %equal : i32
+  } else {
+    scf.yield %zero : i32
+  }
+  view.store %matched, %probe_view[0] : i32, view<4xi32>
+  view.store %position, %probe_view[1] : i32, view<4xi32>
+  kernel.return
+}
+
+// Start of a fresh request: remember its prompt as the context, mark the state unsealed.
+kernel.def export("manito_serve_context_init") @manito_serve_context_init() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %context_capacity: index, %input: buffer, %context: buffer, %probe: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %capacity = index.assume %context_capacity [range(%context_capacity, 16, 1048576)] : index
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %context_view = buffer.view %context[%origin] : buffer -> view<[%capacity]xi32>
+  %probe_view = buffer.view %probe[%origin] : buffer -> view<4xi32>
+  %zero = scalar.constant 0 : i32
+  %magic = scalar.constant 1296979249 : i32
+  %length = view.load %input_view[0] : view<[%words]xi32> -> i32
+  %length0 = index.cast %length : i32 to index
+  %limit = index.min %bound, %capacity : index
+  %count = index.min %length0, %limit : index
+  scf.for %i = [%c0 to %capacity step %step] {
+    %slot = index.add %i, %c4 : index
+    %in_prompt = index.cmp ult, %i, %count : index
+    %in_input = index.cmp ult, %slot, %words : index
+    %fits = scalar.andi %in_prompt, %in_input : i1
+    scf.if %fits {
+      %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+      view.store %token, %context_view[%i] : i32, view<[%capacity]xi32>
+    }
+  }
+  view.store %zero, %probe_view[0] : i32, view<4xi32>
+  view.store %zero, %probe_view[2] : i32, view<4xi32>
+  view.store %magic, %probe_view[3] : i32, view<4xi32>
+  kernel.return
+}
+
+// Start of a request that continues the state (the probe matched): the trunk has consumed positions below P.
+// Counters and window records as in manito_serve_init_state for a prompt of M tokens, but prompt processing
+// resumes at token P, and tokens P+1..M-1 join the context. The recurrent state, caches and carry stay.
+kernel.def export("manito_serve_extend_state") @manito_serve_extend_state() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %context_capacity: index, %input: buffer, %state: buffer, %control: buffer, %verify_control: buffer, %commit_control: buffer, %head_control0: buffer, %head_control1: buffer, %head_control2: buffer, %head_control3: buffer, %current_token: buffer, %verify_tokens: buffer, %context: buffer, %probe: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %capacity = index.assume %context_capacity [range(%context_capacity, 16, 1048576)] : index
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %c4 = index.constant 4 : index
+  %c16 = index.constant 16 : index
+  %words = index.add %bound, %c4 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %context_view = buffer.view %context[%origin] : buffer -> view<[%capacity]xi32>
+  %probe_view = buffer.view %probe[%origin] : buffer -> view<4xi32>
+  %zero = scalar.constant 0 : i32
+  %one = scalar.constant 1 : i32
+  %two = scalar.constant 2 : i32
+  %three = scalar.constant 3 : i32
+  %four = scalar.constant 4 : i32
+  %none = scalar.constant -1 : i32
+  %length = view.load %input_view[0] : view<[%words]xi32> -> i32
+  %max_new = view.load %input_view[1] : view<[%words]xi32> -> i32
+  %flags = view.load %input_view[2] : view<[%words]xi32> -> i32
+  %base = view.load %probe_view[1] : view<4xi32> -> i32
+  %last = scalar.subi %length, %one : i32
+  scf.for %i = [%c0 to %c16 step %step] {
+    view.store %zero, %state_view[%i] : i32, view<16xi32>
+  }
+  %speculation = scalar.andi %flags, %one : i32
+  view.store %last, %state_view[0] : i32, view<16xi32>
+  view.store %base, %state_view[8] : i32, view<16xi32>
+  view.store %max_new, %state_view[9] : i32, view<16xi32>
+  view.store %one, %state_view[10] : i32, view<16xi32>
+  view.store %length, %state_view[12] : i32, view<16xi32>
+  view.store %speculation, %state_view[15] : i32, view<16xi32>
+  %control_view = buffer.view %control[%origin] : buffer -> view<3xi32>
+  view.store %base, %control_view[0] : i32, view<3xi32>
+  view.store %one, %control_view[1] : i32, view<3xi32>
+  view.store %none, %control_view[2] : i32, view<3xi32>
+  %verify_view = buffer.view %verify_control[%origin] : buffer -> view<3xi32>
+  view.store %four, %verify_view[0] : i32, view<3xi32>
+  view.store %last, %verify_view[1] : i32, view<3xi32>
+  view.store %none, %verify_view[2] : i32, view<3xi32>
+  %commit_view = buffer.view %commit_control[%origin] : buffer -> view<3xi32>
+  view.store %zero, %commit_view[0] : i32, view<3xi32>
+  view.store %last, %commit_view[1] : i32, view<3xi32>
+  view.store %none, %commit_view[2] : i32, view<3xi32>
+  %position1 = scalar.addi %last, %one : i32
+  %position2 = scalar.addi %last, %two : i32
+  %position3 = scalar.addi %last, %three : i32
+  %head_view0 = buffer.view %head_control0[%origin] : buffer -> view<3xi32>
+  view.store %last, %head_view0[0] : i32, view<3xi32>
+  view.store %one, %head_view0[1] : i32, view<3xi32>
+  view.store %none, %head_view0[2] : i32, view<3xi32>
+  %head_view1 = buffer.view %head_control1[%origin] : buffer -> view<3xi32>
+  view.store %position1, %head_view1[0] : i32, view<3xi32>
+  view.store %one, %head_view1[1] : i32, view<3xi32>
+  view.store %none, %head_view1[2] : i32, view<3xi32>
+  %head_view2 = buffer.view %head_control2[%origin] : buffer -> view<3xi32>
+  view.store %position2, %head_view2[0] : i32, view<3xi32>
+  view.store %one, %head_view2[1] : i32, view<3xi32>
+  view.store %none, %head_view2[2] : i32, view<3xi32>
+  %head_view3 = buffer.view %head_control3[%origin] : buffer -> view<3xi32>
+  view.store %position3, %head_view3[0] : i32, view<3xi32>
+  view.store %one, %head_view3[1] : i32, view<3xi32>
+  view.store %none, %head_view3[2] : i32, view<3xi32>
+  %base0 = index.cast %base : i32 to index
+  %base_slot = index.add %base0, %c4 : index
+  %base_fits = index.cmp ult, %base_slot, %words : index
+  scf.if %base_fits {
+    %pending = view.load %input_view[%base_slot] : view<[%words]xi32> -> i32
+    %current_view = buffer.view %current_token[%origin] : buffer -> view<1xi32>
+    view.store %pending, %current_view[0] : i32, view<1xi32>
+  }
+  %last0 = index.cast %last : i32 to index
+  %last_slot = index.add %last0, %c4 : index
+  %last_fits = index.cmp ult, %last_slot, %words : index
+  scf.if %last_fits {
+    %last_token = view.load %input_view[%last_slot] : view<[%words]xi32> -> i32
+    %tokens_view = buffer.view %verify_tokens[%origin] : buffer -> view<4xi32>
+    view.store %last_token, %tokens_view[0] : i32, view<4xi32>
+  }
+  %length0 = index.cast %length : i32 to index
+  %limit = index.min %bound, %capacity : index
+  %count = index.min %length0, %limit : index
+  scf.for %j = [%c0 to %capacity step %step] {
+    %slot = index.add %j, %c4 : index
+    %j_i32 = index.cast %j : index to i32
+    %after_base = scalar.cmpi sge, %j_i32, %base : i32
+    %in_prompt = index.cmp ult, %j, %count : index
+    %in_input = index.cmp ult, %slot, %words : index
+    %new_a = scalar.andi %after_base, %in_prompt : i1
+    %fits = scalar.andi %new_a, %in_input : i1
+    scf.if %fits {
+      %token = view.load %input_view[%slot] : view<[%words]xi32> -> i32
+      view.store %token, %context_view[%j] : i32, view<[%capacity]xi32>
+    }
+  }
+  view.store %zero, %probe_view[0] : i32, view<4xi32>
+  view.store %zero, %probe_view[2] : i32, view<4xi32>
+  kernel.return
+}
+
+// After a window's acceptance: the tokens it emitted join the context at their positions.
+kernel.def export("manito_serve_context_append") @manito_serve_context_append() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%output_capacity: index, %context_capacity: index, %state: buffer, %result: buffer, %context: buffer) {
+  %origin = index.constant 0 : offset
+  %log = index.assume %output_capacity [range(%output_capacity, 16, 16777216)] : index
+  %capacity = index.assume %context_capacity [range(%context_capacity, 16, 1048576)] : index
+  %c0 = index.constant 0 : index
+  %step = index.constant 1 : index
+  %c8 = index.constant 8 : index
+  %state_view = buffer.view %state[%origin] : buffer -> view<16xi32>
+  %result_view = buffer.view %result[%origin] : buffer -> view<[%log]xf32>
+  %context_view = buffer.view %context[%origin] : buffer -> view<[%capacity]xi32>
+  %position = view.load %state_view[0] : view<16xi32> -> i32
+  %emitted = view.load %state_view[1] : view<16xi32> -> i32
+  %window = view.load %state_view[13] : view<16xi32> -> i32
+  %window0 = index.cast %window : i32 to index
+  %count = index.assume %window0 [range(%window0, 0, 4)] : index
+  %emitted0 = index.cast %emitted : i32 to index
+  %position0 = index.cast %position : i32 to index
+  scf.for %k = [%c0 to %count step %step] {
+    // token k of this window: log entry emitted - count + k, position (new position) - count + 1 + k
+    %back = index.sub %count, %k : index
+    %log_base = index.add %emitted0, %c8 : index
+    %log_slot = index.sub %log_base, %back : index
+    %target_base = index.add %position0, %step : index
+    %target = index.sub %target_base, %back : index
+    %log_fits = index.cmp ult, %log_slot, %log : index
+    %target_fits = index.cmp ult, %target, %capacity : index
+    %fits = scalar.andi %log_fits, %target_fits : i1
+    scf.if %fits {
+      %value = view.load %result_view[%log_slot] : view<[%log]xf32> -> f32
+      %token = scalar.fptosi %value : f32 to i32
+      view.store %token, %context_view[%target] : i32, view<[%capacity]xi32>
+    }
+  }
+  kernel.return
+}
+
+// End of a request that ran to its end: the state may be continued.
+kernel.def export("manito_serve_seal") @manito_serve_seal() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%probe: buffer) {
+  %origin = index.constant 0 : offset
+  %probe_view = buffer.view %probe[%origin] : buffer -> view<4xi32>
+  %one = scalar.constant 1 : i32
+  view.store %one, %probe_view[2] : i32, view<4xi32>
+  kernel.return
+}

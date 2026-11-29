@@ -1,0 +1,36 @@
+// Host replay of the {UPPER} x Q8_1 lane schedule: runs every lane of a 32-lane subgroup
+// serially and adds the partial sums. Lets the VM check the decode and dot arithmetic
+// against llama.cpp's reference without a GPU. Launch geometry and the subgroup
+// reduction itself are only covered by the device test.
+
+func.decl @manito_{NAME}_q8_row_lane(%input_size: index, %weight: buffer, %weight_row_origin: offset, %q8_input: buffer, %q8_row_origin: offset, %subgroup_size: index, %lane: index) -> (f32)
+
+func.def @manito_{NAME}_q8_emulate(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c32 = index.constant 32 : index
+  %c128 = index.constant 128 : index
+  %c256 = index.constant 256 : index
+  %weight_block_bytes = index.constant {BLOCK_BYTES} : offset
+  %q8_group_bytes = index.constant 144 : offset
+  %origin = index.constant 0 : offset
+  %zero = scalar.constant 0.0 : f32
+  %block_count = index.div %input_size, %c256 : index
+  %weight_row_bytes = index.scale %block_count, %weight_block_bytes : index, offset -> offset
+  %q8_group_count = index.div %input_size, %c128 : index
+  %q8_row_bytes = index.scale %q8_group_count, %q8_group_bytes : index, offset -> offset
+  %output_view = buffer.view %output[%origin] : buffer -> view<[%token_count]x[%output_size]xf32>
+  scf.for %token = [%c0 to %token_count step %c1] {
+    %q8_row_origin = index.scale %token, %q8_row_bytes : index, offset -> offset
+    scf.for %channel = [%c0 to %output_size step %c1] {
+      %weight_row_origin = index.scale %channel, %weight_row_bytes : index, offset -> offset
+      %sum = scf.for %lane = [%c0 to %c32 step %c1](%acc = %zero : f32) -> (f32) {
+        %value = func.call @manito_{NAME}_q8_row_lane(%input_size, %weight, %weight_row_origin, %q8_input, %q8_row_origin, %c32, %lane) : (index, buffer, offset, buffer, offset, index, index) -> (f32)
+        %next = scalar.addf %acc, %value : f32
+        scf.yield %next : f32
+      }
+      view.store %sum, %output_view[%token, %channel] : f32, view<[%token_count]x[%output_size]xf32>
+    }
+  }
+  func.return
+}

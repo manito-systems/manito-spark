@@ -1,0 +1,135 @@
+// GGML IQ3_S carrier accessors (manito-engine).
+//
+// Reference: block_iq3_s, iq3s_grid and dequantize_row_iq3_s in llama.cpp b12531
+// (ggml/src/ggml-common.h, ggml/src/ggml-quants.c).
+//
+// One 110-byte block stores 256 values in eight 32-value groups:
+//   f16 d; u8 qs[64]; u8 qh[8]; u8 signs[32]; u8 scales[4];
+// Byte b (0..7) of group g selects four magnitudes iq3s_grid[qs[8g+b] | bit b of qh[g] << 8]
+// for values 4b..4b+3; bit i of the group's little-endian 32-bit sign word negates
+// value i; the group scale is d * (1 + 2 * nibble g of scales). Magnitudes are odd
+// integers 1..15, so signed codes fit I8 exactly. Blocks are only 2-byte aligned.
+
+// Negates the bytes of a grid word whose sign bits are set. Magnitudes are at least 1,
+// so the per-byte two's complement (x ^ 0xff) + 1 never carries into the next byte.
+func.def public inline @ggml_iq3_s_signed_word(%grid_word: i32, %signs: i32) -> (i32) {
+  %spread = scalar.constant 2113665 : i32
+  %lsb = scalar.constant 16843009 : i32
+  %c255 = scalar.constant 255 : i32
+  %spread_bits = scalar.muli %signs, %spread : i32
+  %bits = scalar.andi %spread_bits, %lsb : i32
+  %mask = scalar.muli %bits, %c255 : i32
+  %flipped = scalar.xori %grid_word, %mask : i32
+  %signed = scalar.addi %flipped, %bits : i32
+  func.return %signed : i32
+}
+
+// Loads one 16-value half-group as exact signed codes and its F32 scale.
+// Row origin is in bytes; block selects a complete record; group in [0, 7]; half in [0, 1].
+func.def public inline @ggml_iq3_s_load_chunk16_tb(%weight: buffer, %row_origin: offset, %block: index, %group_value: index, %half_value: index, %table: buffer) -> (vector<16xi8>, f32) {
+  %group = index.assume %group_value [range(%group_value, 0, 7)] : index
+  %half = index.assume %half_value [range(%half_value, 0, 1)] : index
+  %block_bytes = index.constant 110 : offset
+  %qs_bytes = index.constant 2 : offset
+  %qh_bytes = index.constant 66 : offset
+  %sign_bytes = index.constant 74 : offset
+  %scale_bytes = index.constant 106 : offset
+  %zero_offset = index.constant 0 : offset
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %block_add = index.scale %block, %block_bytes : index, offset -> offset
+  %block_origin = index.add %row_origin, %block_add : offset
+  %qs_origin = index.add %block_origin, %qs_bytes : offset
+  %qh_origin = index.add %block_origin, %qh_bytes : offset
+  %sign_origin = index.add %block_origin, %sign_bytes : offset
+  %scale_origin = index.add %block_origin, %scale_bytes : offset
+  %d_view = buffer.view %weight[%block_origin] : buffer -> view<1xf16>
+  %qs_view = buffer.view %weight[%qs_origin] : buffer -> view<16xi32, align(2)>
+  %qh_view = buffer.view %weight[%qh_origin] : buffer -> view<8xi8>
+  %sign_view = buffer.view %weight[%sign_origin] : buffer -> view<16xi16>
+  %scale_view = buffer.view %weight[%scale_origin] : buffer -> view<4xi8>
+  %word = index.madd %group, %c2, %half : index
+  %scale_byte_index = index.div %group, %c2 : index
+  %scale_nibble = index.rem %group, %c2 : index
+  %d_half = view.load %d_view[0] : view<1xf16> -> f16
+  %qs_word = view.load %qs_view[%word] : view<16xi32, align(2)> -> i32
+  %qh_i8 = view.load %qh_view[%group] : view<8xi8> -> i8
+  %sign_i16 = view.load %sign_view[%word] : view<16xi16> -> i16
+  %scale_i8 = view.load %scale_view[%scale_byte_index] : view<4xi8> -> i8
+  %qh_byte = scalar.extui %qh_i8 : i8 to i32
+  %sign_word = scalar.extui %sign_i16 : i16 to i32
+  %scale_byte = scalar.extui %scale_i8 : i8 to i32
+  %c1_i32 = scalar.constant 1 : i32
+  %c15_i32 = scalar.constant 15 : i32
+  %c255_i32 = scalar.constant 255 : i32
+  %c256_i32 = scalar.constant 256 : i32
+  %half_shift_index = index.mul %half, %c4 : index
+  %half_shift = index.cast %half_shift_index : index to i32
+  %qh_bits = scalar.shrui %qh_byte, %half_shift : i32
+  %nibble_shift_index = index.mul %scale_nibble, %c4 : index
+  %nibble_shift = index.cast %nibble_shift_index : index to i32
+  %scale_shifted = scalar.shrui %scale_byte, %nibble_shift : i32
+  %scale_code = scalar.andi %scale_shifted, %c15_i32 : i32
+  %scale_twice = scalar.addi %scale_code, %scale_code : i32
+  %scale_odd = scalar.addi %scale_twice, %c1_i32 : i32
+  %scale_float = scalar.sitofp %scale_odd : i32 to f32
+  %d = scalar.extf %d_half : f16 to f32
+  %scale = scalar.mulf %d, %scale_float : f32
+  %grid_view = buffer.view %table[%zero_offset] : buffer -> view<512xi32>
+  %begin = index.constant 0 : index
+  %step = index.constant 1 : index
+  %initial = vector.splati 0 : vector<4xi32>
+  %words = scf.for %k = [%begin to %c4 step %step](%current = %initial : vector<4xi32>) -> (vector<4xi32>) unroll {
+    %k_i32 = index.cast %k : index to i32
+    %c8_index = index.constant 8 : index
+    %byte_shift_index = index.mul %k, %c8_index : index
+    %byte_shift = index.cast %byte_shift_index : index to i32
+    %sign_shift_index = index.mul %k, %c4 : index
+    %sign_shift = index.cast %sign_shift_index : index to i32
+    %qs_shifted = scalar.shrui %qs_word, %byte_shift : i32
+    %low_index = scalar.andi %qs_shifted, %c255_i32 : i32
+    %qh_shifted = scalar.shrui %qh_bits, %k_i32 : i32
+    %qh_bit = scalar.andi %qh_shifted, %c1_i32 : i32
+    %high_index = scalar.muli %qh_bit, %c256_i32 : i32
+    %grid_index_i32 = scalar.ori %low_index, %high_index : i32
+    %grid_index0 = index.cast %grid_index_i32 : i32 to index
+    %grid_index = index.assume %grid_index0 [range(%grid_index0, 0, 511)] : index
+    %grid_word = view.load %grid_view[%grid_index] : view<512xi32> -> i32
+    %sign_shifted = scalar.shrui %sign_word, %sign_shift : i32
+    %signs = scalar.andi %sign_shifted, %c15_i32 : i32
+    %signed = func.call @ggml_iq3_s_signed_word(%grid_word, %signs) : (i32, i32) -> (i32)
+    %next = vector.insert %signed into %current[%k] : i32, vector<4xi32>
+    scf.yield %next : vector<4xi32>
+  }
+  %codes = vector.bitcast %words : vector<4xi32> to vector<16xi8>
+  func.return %codes, %scale : vector<16xi8>, f32
+}
+
+// Same read with the lookup table embedded in the code object. A buffer.constant is reached
+// through a PC-relative 64-bit address (about four instructions per lookup on gfx1201);
+// the _tb entries take the same ?-byte table as a kernel buffer argument, addressed in one.
+func.def public inline @ggml_iq3_s_load_chunk16(%weight: buffer, %row_origin: offset, %block: index, %group_value: index, %half_value: index) -> (vector<16xi8>, f32) {
+  %table = buffer.constant align(4) bytes("{GRID_HEX}") : buffer
+  %codes, %scale = func.call @ggml_iq3_s_load_chunk16_tb(%weight, %row_origin, %block, %group_value, %half_value, %table) : (buffer, offset, index, index, index, buffer) -> (vector<16xi8>, f32)
+  func.return %codes, %scale : vector<16xi8>, f32
+}
+
+// Complete 32-value group with the table passed as a buffer.
+func.def public inline @ggml_iq3_s_load_group32_tb(%weight: buffer, %row_origin: offset, %block: index, %group: index, %table: buffer) -> (vector<32xi8>, f32) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %codes_low, %scale = func.call @ggml_iq3_s_load_chunk16_tb(%weight, %row_origin, %block, %group, %c0, %table) : (buffer, offset, index, index, index, buffer) -> (vector<16xi8>, f32)
+  %codes_high, %scale_again = func.call @ggml_iq3_s_load_chunk16_tb(%weight, %row_origin, %block, %group, %c1, %table) : (buffer, offset, index, index, index, buffer) -> (vector<16xi8>, f32)
+  %codes = vector.concat<0> %codes_low, %codes_high : vector<16xi8>, vector<16xi8> -> vector<32xi8>
+  func.return %codes, %scale : vector<32xi8>, f32
+}
+
+// Loads one complete 32-value group as two half-group reads.
+func.def public inline @ggml_iq3_s_load_group32(%weight: buffer, %row_origin: offset, %block: index, %group: index) -> (vector<32xi8>, f32) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %codes_low, %scale = func.call @ggml_iq3_s_load_chunk16(%weight, %row_origin, %block, %group, %c0) : (buffer, offset, index, index, index) -> (vector<16xi8>, f32)
+  %codes_high, %scale_again = func.call @ggml_iq3_s_load_chunk16(%weight, %row_origin, %block, %group, %c1) : (buffer, offset, index, index, index) -> (vector<16xi8>, f32)
+  %codes = vector.concat<0> %codes_low, %codes_high : vector<16xi8>, vector<16xi8> -> vector<32xi8>
+  func.return %codes, %scale : vector<32xi8>, f32
+}

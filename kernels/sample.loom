@@ -1,0 +1,120 @@
+// Sampling on the device (manito-engine, engine/gen_serve.py --sampling): temperature -> top-k -> top-p -> draw,
+// through AMD's own template @sampling.categorical_f32 (hrx-loom-library motif/tensor/sampling.loom). The random
+// draw of a token is fixed by (request seed, absolute position of the token, token id): it does not depend on how
+// windows are aligned or on speculation, so a sampled stream with drafts equals the stream without drafts.
+// A request with temperature 0 never launches the sampling kernel: its tokens are the greedy ones of the verified path.
+//
+// Request header words 2 and 3 (engine/serve/gen_service.py --sampling keeps them at control words 11 and 12):
+//   word 2 = temperature x 1000 (bits 0..15; 0 = greedy)  |  top_k << 16 (0 = no top-k)
+//   word 3 = top_p x 1000 (bits 0..9; 0 or 1000 = no top-p)  |  seed << 10 (21 bits)
+// State words: [20] temperature x 1000, [21] top_p x 1000 (1..1000), [22] top_k, [23] seed.
+
+template.decl @sampling.categorical_f32(%columns: index, %logits: buffer, %logits_origin: offset, %temperature: f32, %top_p: f32, %top_k: i32, %seed: i64, %position: i64) -> (i32)
+
+// Start of a request (new, continued from the cache, or resumed): decode the sampling words of the request.
+kernel.def export("manito_sample_params") @manito_sample_params() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%max_prompt: index, %input: buffer, %state: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %max_prompt [range(%max_prompt, 1, 262144)] : index
+  %c15 = index.constant 15 : index
+  %c16 = index.constant 16 : index
+  %c20 = index.constant 20 : index
+  %first = index.add %bound, %c15 : index
+  %second = index.add %bound, %c16 : index
+  %words = index.add %bound, %c20 : index
+  %input_view = buffer.view %input[%origin] : buffer -> view<[%words]xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<32xi32>
+  %a = view.load %input_view[%first] : view<[%words]xi32> -> i32
+  %b = view.load %input_view[%second] : view<[%words]xi32> -> i32
+  %mask16 = scalar.constant 65535 : i32
+  %mask10 = scalar.constant 1023 : i32
+  %mask21 = scalar.constant 2097151 : i32
+  %shift16 = scalar.constant 16 : i32
+  %shift10 = scalar.constant 10 : i32
+  %zero = scalar.constant 0 : i32
+  %thousand = scalar.constant 1000 : i32
+  %temperature = scalar.andi %a, %mask16 : i32
+  %a_high = scalar.shrui %a, %shift16 : i32
+  %top_k = scalar.andi %a_high, %mask16 : i32
+  %top_p_raw = scalar.andi %b, %mask10 : i32
+  %p_zero = scalar.cmpi eq, %top_p_raw, %zero : i32
+  %p_large = scalar.cmpi sgt, %top_p_raw, %thousand : i32
+  %p_all = scalar.ori %p_zero, %p_large : i1
+  %top_p = scf.select %p_all, %thousand, %top_p_raw : i32
+  %b_high = scalar.shrui %b, %shift10 : i32
+  %seed = scalar.andi %b_high, %mask21 : i32
+  view.store %temperature, %state_view[20] : i32, view<32xi32>
+  view.store %top_p, %state_view[21] : i32, view<32xi32>
+  view.store %top_k, %state_view[22] : i32, view<32xi32>
+  view.store %seed, %state_view[23] : i32, view<32xi32>
+  kernel.return
+}
+
+// Before a window's sampling: gate[0] = number of rows to sample (0 when the request is greedy).
+kernel.def export("manito_sample_gate") @manito_sample_gate() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%rows: index, %state: buffer, %gate: buffer) {
+  %origin = index.constant 0 : offset
+  %state_view = buffer.view %state[%origin] : buffer -> view<32xi32>
+  %gate_view = buffer.view %gate[%origin] : buffer -> view<3xi32>
+  %temperature = view.load %state_view[20] : view<32xi32> -> i32
+  %zero = scalar.constant 0 : i32
+  %sampled = scalar.cmpi sgt, %temperature, %zero : i32
+  %rows_i32 = index.cast %rows : index to i32
+  %count = scf.select %sampled, %rows_i32, %zero : i32
+  view.store %count, %gate_view[0] : i32, view<3xi32>
+  kernel.return
+}
+
+// Sampled token of every row (one 256-thread workgroup per row), written over the greedy token of that row.
+// Row r holds the token at position state[0] + r and chooses the token of position state[0] + r + 1.
+// Dispatches nothing when the gate says 0 rows.
+kernel.def export("manito_sample_rows") @manito_sample_rows(%gate: buffer) {
+  %origin = index.constant 0 : offset
+  %record = buffer.view %gate[%origin] : buffer -> view<3xi32>
+  %count_i32 = view.load %record[0] : view<3xi32> -> i32
+  %count0 = index.cast %count_i32 : i32 to index
+  %count = index.assume %count0 [range(%count0, 0, 64)] : index
+  %c1 = index.constant 1 : index
+  %threads = index.constant 256 : index
+  kernel.launch.config workgroups(%count, %c1, %c1) workgroup_size(%threads, %c1, %c1) : index
+} launch(%rows_value: index, %stride_value: index, %columns_value: index, %state: buffer, %logits: buffer, %token_ids: buffer) {
+  %origin = index.constant 0 : offset
+  %c0 = index.constant 0 : index
+  %rows = index.assume %rows_value [range(%rows_value, 1, 64)] : index
+  %stride = index.assume %stride_value [range(%stride_value, 1, 16777216)] : index
+  %columns = index.assume %columns_value [range(%columns_value, 1, 16777216)] : index
+  %thread = kernel.workitem.id<x> : index
+  %row_value = kernel.workgroup.id<x> : index
+  %row = index.assume %row_value [ge(%row_value, 0), lt(%row_value, %rows)] : index
+  %state_view = buffer.view %state[%origin] : buffer -> view<32xi32>
+  %base = view.load %state_view[0] : view<32xi32> -> i32
+  %temperature_q = view.load %state_view[20] : view<32xi32> -> i32
+  %top_p_q = view.load %state_view[21] : view<32xi32> -> i32
+  %top_k = view.load %state_view[22] : view<32xi32> -> i32
+  %seed_i32 = view.load %state_view[23] : view<32xi32> -> i32
+  %scale = scalar.constant 0.001 : f32
+  %temperature_f = scalar.sitofp %temperature_q : i32 to f32
+  %top_p_f = scalar.sitofp %top_p_q : i32 to f32
+  %temperature = scalar.mulf %temperature_f, %scale : f32
+  %top_p = scalar.mulf %top_p_f, %scale : f32
+  %seed = scalar.extui %seed_i32 : i32 to i64
+  %one = scalar.constant 1 : i32
+  %row_i32 = index.cast %row : index to i32
+  %target0 = scalar.addi %base, %row_i32 : i32
+  %target = scalar.addi %target0, %one : i32
+  %position = scalar.extui %target : i32 to i64
+  %value_bytes = index.constant 4 : offset
+  %row_bytes = index.scale %stride, %value_bytes : index, offset -> offset
+  %row_offset = index.scale %row, %row_bytes : index, offset -> offset
+  %winner = template.apply<@sampling.categorical_f32>(%columns, %logits, %row_offset, %temperature, %top_p, %top_k, %seed, %position) : (index, buffer, offset, f32, f32, i32, i64, i64) -> (i32)
+  %publishes = index.cmp eq, %thread, %c0 : index
+  scf.if %publishes {
+    %tokens = buffer.view %token_ids[%origin] : buffer -> view<[%rows]xi32>
+    view.store %winner, %tokens[%row] : i32, view<[%rows]xi32>
+  }
+  kernel.return
+}

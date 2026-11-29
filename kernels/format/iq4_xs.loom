@@ -1,0 +1,126 @@
+// GGML IQ4_XS carrier accessors (manito-engine).
+//
+// Reference: block_iq4_xs, kvalues_iq4nl and dequantize_row_iq4_xs in llama.cpp b12531
+// (ggml/src/ggml-common.h, ggml/src/ggml-quants.c).
+//
+// One 136-byte block stores 256 values in eight 32-value groups:
+//   f16 d; u16 scales_h; u8 scales_l[4]; u8 qs[128];
+// Group g uses the six-bit scale ls = scales_l nibble g | (scales_h bits 2g..2g+1) << 4
+// and the value is d * (ls - 32) * kvalues_iq4nl[nibble]. Inside a group the low nibbles
+// of its 16 payload bytes are values 0..15 and the high nibbles are values 16..31.
+// Blocks are 8-byte aligned when the tensor origin is.
+
+// Loads one 16-value half-group as exact signed codebook values and its F32 scale.
+// Row origin is in bytes; block selects a complete record; group in [0, 7]; half in [0, 1].
+func.def public inline @ggml_iq4_xs_load_chunk16_tb(%weight: buffer, %row_origin: offset, %block: index, %group_value: index, %half_value: index, %table: buffer) -> (vector<16xi8>, f32) {
+  %group = index.assume %group_value [range(%group_value, 0, 7)] : index
+  %half = index.assume %half_value [range(%half_value, 0, 1)] : index
+  %block_bytes = index.constant 136 : offset
+  %header_bytes = index.constant 8 : offset
+  %c2 = index.constant 2 : index
+  %c4 = index.constant 4 : index
+  %c16 = index.constant 16 : index
+  %block_add = index.scale %block, %block_bytes : index, offset -> offset
+  %block_origin = index.add %row_origin, %block_add : offset
+  %payload_origin = index.add %block_origin, %header_bytes : offset
+  %scale_view = buffer.view %weight[%block_origin] : buffer -> view<1xf16>
+  %header_view = buffer.view %weight[%block_origin] : buffer -> view<2xi32>
+  %payload_view = buffer.view %weight[%payload_origin] : buffer -> view<32xi32>
+  %d_half = view.load %scale_view[0] : view<1xf16> -> f16
+  %d = scalar.extf %d_half : f16 to f32
+  %word0 = view.load %header_view[0] : view<2xi32> -> i32
+  %word1 = view.load %header_view[1] : view<2xi32> -> i32
+  %low_shift_index = index.mul %group, %c4 : index
+  %low_shift = index.cast %low_shift_index : index to i32
+  %high_shift_index0 = index.mul %group, %c2 : index
+  %high_shift_index = index.add %high_shift_index0, %c16 : index
+  %high_shift = index.cast %high_shift_index : index to i32
+  %c3_i32 = scalar.constant 3 : i32
+  %c4_i32 = scalar.constant 4 : i32
+  %c15_i32 = scalar.constant 15 : i32
+  %c32_i32 = scalar.constant 32 : i32
+  %low_shifted = scalar.shrui %word1, %low_shift : i32
+  %low = scalar.andi %low_shifted, %c15_i32 : i32
+  %high_shifted = scalar.shrui %word0, %high_shift : i32
+  %high_bits = scalar.andi %high_shifted, %c3_i32 : i32
+  %high = scalar.shli %high_bits, %c4_i32 : i32
+  %ls = scalar.ori %low, %high : i32
+  %centered = scalar.subi %ls, %c32_i32 : i32
+  %centered_float = scalar.sitofp %centered : i32 to f32
+  %scale = scalar.mulf %d, %centered_float : f32
+  %word = index.mul %group, %c4 : index
+  %packed = vector.load %payload_view[%word] : view<32xi32> -> vector<4xi32>
+  %nibble_shift_index = index.mul %half, %c4 : index
+  %nibble_shift = index.cast %nibble_shift_index : index to i32
+  // Pair table: entry (n0 | n1 << 4) holds the two signed codes (code[n0], code[n1]) as
+  // one little-endian I16. Two lookups rebuild the four codes of one payload word; a
+  // 16-lane vector.table.lookup expands to hundreds of instructions on AMDGPU.
+  %zero_offset = index.constant 0 : offset
+  %table_view = buffer.view %table[%zero_offset] : buffer -> view<256xi16>
+  %c240_i32 = scalar.constant 240 : i32
+  %c16_i32 = scalar.constant 16 : i32
+  %c65535_i32 = scalar.constant 65535 : i32
+  %begin = index.constant 0 : index
+  %step = index.constant 1 : index
+  %initial = vector.splati 0 : vector<4xi32>
+  %words = scf.for %k = [%begin to %c4 step %step](%current = %initial : vector<4xi32>) -> (vector<4xi32>) unroll {
+    %raw = vector.extract %packed[%k] : vector<4xi32> -> i32
+    %plane = scalar.shrui %raw, %nibble_shift : i32
+    %low_first = scalar.andi %plane, %c15_i32 : i32
+    %low_shifted = scalar.shrui %plane, %c4_i32 : i32
+    %low_second = scalar.andi %low_shifted, %c240_i32 : i32
+    %low_index_i32 = scalar.ori %low_first, %low_second : i32
+    %high_plane = scalar.shrui %plane, %c16_i32 : i32
+    %high_first = scalar.andi %high_plane, %c15_i32 : i32
+    %high_shifted = scalar.shrui %high_plane, %c4_i32 : i32
+    %high_second = scalar.andi %high_shifted, %c240_i32 : i32
+    %high_index_i32 = scalar.ori %high_first, %high_second : i32
+    %low_index0 = index.cast %low_index_i32 : i32 to index
+    %low_index = index.assume %low_index0 [range(%low_index0, 0, 255)] : index
+    %high_index0 = index.cast %high_index_i32 : i32 to index
+    %high_index = index.assume %high_index0 [range(%high_index0, 0, 255)] : index
+    %low_pair_i16 = view.load %table_view[%low_index] : view<256xi16> -> i16
+    %high_pair_i16 = view.load %table_view[%high_index] : view<256xi16> -> i16
+    %low_pair = scalar.extui %low_pair_i16 : i16 to i32
+    %high_pair = scalar.extui %high_pair_i16 : i16 to i32
+    %high_placed = scalar.shli %high_pair, %c16_i32 : i32
+    %code_word = scalar.ori %low_pair, %high_placed : i32
+    %next = vector.insert %code_word into %current[%k] : i32, vector<4xi32>
+    scf.yield %next : vector<4xi32>
+  }
+  %codes = vector.bitcast %words : vector<4xi32> to vector<16xi8>
+  func.return %codes, %scale : vector<16xi8>, f32
+}
+
+// Same read with the lookup table embedded in the code object. A buffer.constant is reached
+// through a PC-relative 64-bit address (about four instructions per lookup on gfx1201);
+// the _tb entries take the same table as a kernel buffer argument, addressed in one.
+func.def public inline @ggml_iq4_xs_load_chunk16(%weight: buffer, %row_origin: offset, %block: index, %group_value: index, %half_value: index) -> (vector<16xi8>, f32) {
+  %table = buffer.constant align(4) bytes("81819881ad81bf81cf81dd81ea81f68101810d8119812681358145815981718181989898ad98bf98cf98dd98ea98f69801980d9819982698359845985998719881ad98adadadbfadcfadddadeaadf6ad01ad0dad19ad26ad35ad45ad59ad71ad81bf98bfadbfbfbfcfbfddbfeabff6bf01bf0dbf19bf26bf35bf45bf59bf71bf81cf98cfadcfbfcfcfcfddcfeacff6cf01cf0dcf19cf26cf35cf45cf59cf71cf81dd98ddadddbfddcfddddddeaddf6dd01dd0ddd19dd26dd35dd45dd59dd71dd81ea98eaadeabfeacfeaddeaeaeaf6ea01ea0dea19ea26ea35ea45ea59ea71ea81f698f6adf6bff6cff6ddf6eaf6f6f601f60df619f626f635f645f659f671f681019801ad01bf01cf01dd01ea01f60101010d01190126013501450159017101810d980dad0dbf0dcf0ddd0dea0df60d010d0d0d190d260d350d450d590d710d81199819ad19bf19cf19dd19ea19f61901190d1919192619351945195919711981269826ad26bf26cf26dd26ea26f62601260d2619262626352645265926712681359835ad35bf35cf35dd35ea35f63501350d3519352635353545355935713581459845ad45bf45cf45dd45ea45f64501450d4519452645354545455945714581599859ad59bf59cf59dd59ea59f65901590d5919592659355945595959715981719871ad71bf71cf71dd71ea71f67101710d71197126713571457159717171") : buffer
+  %codes, %scale = func.call @ggml_iq4_xs_load_chunk16_tb(%weight, %row_origin, %block, %group_value, %half_value, %table) : (buffer, offset, index, index, index, buffer) -> (vector<16xi8>, f32)
+  func.return %codes, %scale : vector<16xi8>, f32
+}
+
+// Complete 32-value group with the table passed as a buffer.
+func.def public inline @ggml_iq4_xs_load_group32_tb(%weight: buffer, %row_origin: offset, %block: index, %group: index, %table: buffer) -> (vector<32xi8>, f32) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %codes_low, %scale = func.call @ggml_iq4_xs_load_chunk16_tb(%weight, %row_origin, %block, %group, %c0, %table) : (buffer, offset, index, index, index, buffer) -> (vector<16xi8>, f32)
+  %codes_high, %scale_again = func.call @ggml_iq4_xs_load_chunk16_tb(%weight, %row_origin, %block, %group, %c1, %table) : (buffer, offset, index, index, index, buffer) -> (vector<16xi8>, f32)
+  %codes = vector.concat<0> %codes_low, %codes_high : vector<16xi8>, vector<16xi8> -> vector<32xi8>
+  func.return %codes, %scale : vector<32xi8>, f32
+}
+
+// Loads one complete 32-value group as two half-group reads.
+// Measured 2026-11-19: a variant with one header read and a sparse 8 KiB pair table
+// (index by one AND) cut the loop from 226 to 182 instructions but ran 10-25% SLOWER on
+// gfx1201 - the wider table footprint costs more than the saved index arithmetic.
+// Keep lookup tables small (this one is 512 bytes).
+func.def public inline @ggml_iq4_xs_load_group32(%weight: buffer, %row_origin: offset, %block: index, %group: index) -> (vector<32xi8>, f32) {
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %codes_low, %scale = func.call @ggml_iq4_xs_load_chunk16(%weight, %row_origin, %block, %group, %c0) : (buffer, offset, index, index, index) -> (vector<16xi8>, f32)
+  %codes_high, %scale_again = func.call @ggml_iq4_xs_load_chunk16(%weight, %row_origin, %block, %group, %c1) : (buffer, offset, index, index, index) -> (vector<16xi8>, f32)
+  %codes = vector.concat<0> %codes_low, %codes_high : vector<16xi8>, vector<16xi8> -> vector<32xi8>
+  func.return %codes, %scale : vector<32xi8>, f32
+}

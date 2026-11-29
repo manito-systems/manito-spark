@@ -1,0 +1,81 @@
+{
+ "recorded_at": "2026-11-29T03:04:33+0900",
+ "gpu": {
+  "name": "AMD Radeon RX 9070 XT (RADV GFX1201)",
+  "vram_total_mib": 16304,
+  "vbios": "113-EXT119053-100",
+  "power_cap_w": 306.0,
+  "power_cap_max_w": 374.0,
+  "sclk_levels": "0: 500Mhz \n1: 2662Mhz *\n2: 2570Mhz",
+  "mclk_levels": "0: 96Mhz *\n1: 456Mhz \n2: 772Mhz \n3: 875Mhz \n4: 1124Mhz \n5: 1258Mhz",
+  "vram_used_idle_mib": 648,
+  "temps_idle_c": {
+   "edge": 44.0,
+   "junction": 75.0,
+   "mem": 63.0
+  }
+ },
+ "cpu": {
+  "model": "AMD Ryzen 5 5600X 6-Core Processor",
+  "logical_cpus": 12
+ },
+ "ram": {
+  "total_gib": 31.3,
+  "speed": null,
+  "speed_note": "needs root (dmidecode) - not measured"
+ },
+ "storage": {
+  "model_file_device": "/dev/sda2",
+  "devices": "sda        0 Samsung SSD 860 EVO 500GB\nnvme0n1    0 Samsung SSD 980 PRO with Heatsink 1TB"
+ },
+ "os": {
+  "kernel": "7.0.0-43-generic",
+  "pretty_name": "MANITO 0.1"
+ },
+ "graphics_stack": {
+  "vulkan_driver": "Mesa 26.0.8-1ubuntu0.3",
+  "vulkan_api": "1.4.335",
+  "rocm": "not installed (not used by either engine)"
+ },
+ "python": {
+  "version": "3.14.4",
+  "numpy": "2.3.5"
+ },
+ "model": {
+  "file": "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf",
+  "bytes": 12120016960,
+  "sha256": "58fd826723939933dc86f45b7fe04545cbc2de1c70f6fe2cdd3858c87a98c12f",
+  "source": "huggingface.co/ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF (revision d562806, sha256 matches)",
+  "license": "Apache-2.0"
+ },
+ "spark": {
+  "tag": "spark1.0",
+  "commit": "6cb29ba531d17b8b6eee21abeea149b631ef2f0d",
+  "package": "release/spark1.0/s2c96k",
+  "package_linked_sha256": "a94ad682f73c31cb574941ba08be96fa0c4655bafafe71700f3a4041326f6548",
+  "package_checksums_ok": "yes",
+  "loom": "hrx-loom 0.2.0",
+  "loom_serve_sha256": "9debb17f04820aadddf8baaaae5791550b3ca87ac665c7ba18fc324972ebaae9",
+  "server_code_used": "server/ identical to tag spark1.0 except one documentation string; package from the read-only spark1.0 release build"
+ },
+ "llamacpp": {
+  "version": "version: 1.1.0-dev (build 12833, commit 31b1752ed)",
+  "compiler": "built with GNU 11.4.0 for Linux x86_64",
+  "release_archive": "llama-b12833-bin-ubuntu-vulkan-x64.tar.gz (GitHub ggml-org/llama.cpp release b12833, 2026-11-28), sha256 d2792e7cd7c3f2df02194e45479709bb893b91da56fed5de678a81e2cc1b3aba = GitHub's published digest",
+  "llama_server_sha256": "350bab33583bcc70060dcb4f1ab2bc33c7c6c282fe09874e446570066ec58e34",
+  "libggml_vulkan_sha256": "1b2b1445b682807dae2514fd390327df9078347356597b7288a164258f9a9a35",
+  "backend": "Vulkan (libggml-vulkan.so); -ngl 99 offloads all layers",
+  "amd_related_changes_since_b12531": [
+   "fb7090df5 vulkan: improve RDNA4 MMVQ performance for Q3_K, Q5_K and IQ4_XS (#31804)",
+   "16f80bd0c vulkan: chunked GATED_DELTA_NET implementation (#30207)",
+   "72cda4a22 vulkan: add chunked GDN replay support (#32721)",
+   "d35dc4d9e GDN: use replay instead of rollback (#31669)",
+   "3b103f75e vulkan: further optimize coopmat2 GDN (#32860)",
+   "573aa89de vulkan: Implement stream-k MUL_MAT (#28528)",
+   "7a4117eef vulkan: enable MMQ with mixed signedness integer dots (#31045)"
+  ],
+  "commits_since_b12531": 302,
+  "rocm_build": "llama-b12833-bin-ubuntu-rocm-10.0-x64.tar.gz was downloaded but needs the system ROCm runtime (libamdhip64.so.7, librocblas.so.5, libhipblas.so.3), which is not installed on this machine; not measured",
+  "note": "replaced 2026-11-29: bench/spark1_vs_llamacpp/environment.py records the b12531 path by default; this block describes the build actually measured"
+ }
+}

@@ -1,0 +1,103 @@
+// Token embedding lookup from an IQ2_S table (manito-engine).
+//
+// token_embd.weight of our GGUF is IQ2_S: 248320 rows of 5120 values (20 blocks of 82 bytes).
+// For each requested token the kernel dequantizes its row to F32, exactly as llama.cpp's
+// dequantize_row_iq2_s (value = scale_h * code, see kernels/format/iq2_s.loom).
+// Configuration ABI: (token_count). Launch ABI: (token_count, token_ids, weight, output).
+// token_ids: token_count I32. output: [token_count, 5120] F32.
+// One workitem per 32-value group: workgroup x = block (20), y = token, 8 workitems.
+
+func.decl @ggml_iq2_s_load_group32o(%weight: buffer, %row_origin: offset, %block: index, %group_value: index) -> (vector<32xi8>, f32, f32, f32, f32)
+
+kernel.def export("manito_embedding_iq2_s") @manito_embedding_iq2_s(%token_count: index) {
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 4096)] : index
+  %blocks = index.constant 20 : index
+  %groups = index.constant 8 : index
+  %unit = index.constant 1 : index
+  kernel.launch.config workgroups(%blocks, %bounded_token_count, %unit) workgroup_size(%groups, %unit, %unit) : index
+} launch(%token_count: index, %token_ids: buffer, %weight: buffer, %output: buffer) {
+  %ids_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %token_ids, %weight, %output : buffer, buffer, buffer
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 4096)] : index
+  %origin = index.constant 0 : offset
+  %row_bytes = index.constant 1640 : offset
+  %c32 = index.constant 32 : index
+  %c256 = index.constant 256 : index
+  %block0 = kernel.workgroup.id<x> : index
+  %block = index.assume %block0 [range(%block0, 0, 19)] : index
+  %token0 = kernel.workgroup.id<y> : index
+  %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
+  %group0 = kernel.workitem.id<x> : index
+  %group = index.assume %group0 [range(%group0, 0, 7)] : index
+  %ids_view = buffer.view %ids_noalias[%origin] : buffer -> view<[%bounded_token_count]xi32>
+  %id_i32 = view.load %ids_view[%token] : view<[%bounded_token_count]xi32> -> i32
+  %id0 = index.cast %id_i32 : i32 to index
+  %id = index.assume %id0 [range(%id0, 0, 248319)] : index
+  %row_origin = index.scale %id, %row_bytes : index, offset -> offset
+  %codes, %scale_lo, %scale_hi, %offset_lo, %offset_hi = func.call @ggml_iq2_s_load_group32o(%weight_noalias, %row_origin, %block, %group) : (buffer, offset, index, index) -> (vector<32xi8>, f32, f32, f32, f32)
+  %codes_lo = vector.slice %codes[0] : vector<32xi8> -> vector<16xi8>
+  %codes_hi = vector.slice %codes[16] : vector<32xi8> -> vector<16xi8>
+  %float_lo = vector.sitofp %codes_lo : vector<16xi8> to vector<16xf32>
+  %float_hi = vector.sitofp %codes_hi : vector<16xi8> to vector<16xf32>
+  %scales_lo = vector.splat %scale_lo : vector<16xf32>
+  %scales_hi = vector.splat %scale_hi : vector<16xf32>
+  %values_lo = vector.mulf %float_lo, %scales_lo : vector<16xf32>
+  %values_hi = vector.mulf %float_hi, %scales_hi : vector<16xf32>
+  %element_base = index.madd %block, %c256, %c32 : index
+  %group_offset = index.mul %group, %c32 : index
+  %first0 = index.madd %block, %c256, %group_offset : index
+  %first = index.assume %first0 [range(%first0, 0, 5088), multiple_of(%first0, 32)] : index
+  %c16 = index.constant 16 : index
+  %second = index.add %first, %c16 : index
+  %output_view = buffer.view %output_noalias[%origin] : buffer -> view<[%bounded_token_count]x5120xf32>
+  vector.store %values_lo, %output_view[%token, %first] : vector<16xf32>, view<[%bounded_token_count]x5120xf32>
+  vector.store %values_hi, %output_view[%token, %second] : vector<16xf32>, view<[%bounded_token_count]x5120xf32>
+  kernel.return
+}
+
+// Single-token form for the per-token decode command: reads token_ids[token_index] (of
+// token_capacity ids) and writes one 5120-value row at the start of `output`.
+kernel.def export("manito_embedding_iq2_s_one") @manito_embedding_iq2_s_one() {
+  %blocks = index.constant 20 : index
+  %groups = index.constant 8 : index
+  %unit = index.constant 1 : index
+  kernel.launch.config workgroups(%blocks, %unit, %unit) workgroup_size(%groups, %unit, %unit) : index
+} launch(%token_index: index, %token_capacity: index, %token_ids: buffer, %weight: buffer, %output: buffer) {
+  %ids_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %token_ids, %weight, %output : buffer, buffer, buffer
+  %bounded_token_count = index.assume %token_capacity [range(%token_capacity, 1, 4096)] : index
+  %origin = index.constant 0 : offset
+  %row_bytes = index.constant 1640 : offset
+  %c32 = index.constant 32 : index
+  %c256 = index.constant 256 : index
+  %block0 = kernel.workgroup.id<x> : index
+  %block = index.assume %block0 [range(%block0, 0, 19)] : index
+  %one_index = index.constant 1 : index
+  %last_token = index.sub %bounded_token_count, %one_index : index
+  %token = index.assume %token_index [range(%token_index, 0, %last_token)] : index
+  %row0 = index.constant 0 : index
+  %group0 = kernel.workitem.id<x> : index
+  %group = index.assume %group0 [range(%group0, 0, 7)] : index
+  %ids_view = buffer.view %ids_noalias[%origin] : buffer -> view<[%bounded_token_count]xi32>
+  %id_i32 = view.load %ids_view[%token] : view<[%bounded_token_count]xi32> -> i32
+  %id0 = index.cast %id_i32 : i32 to index
+  %id = index.assume %id0 [range(%id0, 0, 248319)] : index
+  %row_origin = index.scale %id, %row_bytes : index, offset -> offset
+  %codes, %scale_lo, %scale_hi, %offset_lo, %offset_hi = func.call @ggml_iq2_s_load_group32o(%weight_noalias, %row_origin, %block, %group) : (buffer, offset, index, index) -> (vector<32xi8>, f32, f32, f32, f32)
+  %codes_lo = vector.slice %codes[0] : vector<32xi8> -> vector<16xi8>
+  %codes_hi = vector.slice %codes[16] : vector<32xi8> -> vector<16xi8>
+  %float_lo = vector.sitofp %codes_lo : vector<16xi8> to vector<16xf32>
+  %float_hi = vector.sitofp %codes_hi : vector<16xi8> to vector<16xf32>
+  %scales_lo = vector.splat %scale_lo : vector<16xf32>
+  %scales_hi = vector.splat %scale_hi : vector<16xf32>
+  %values_lo = vector.mulf %float_lo, %scales_lo : vector<16xf32>
+  %values_hi = vector.mulf %float_hi, %scales_hi : vector<16xf32>
+  %element_base = index.madd %block, %c256, %c32 : index
+  %group_offset = index.mul %group, %c32 : index
+  %first0 = index.madd %block, %c256, %group_offset : index
+  %first = index.assume %first0 [range(%first0, 0, 5088), multiple_of(%first0, 32)] : index
+  %c16 = index.constant 16 : index
+  %second = index.add %first, %c16 : index
+  %output_view = buffer.view %output_noalias[%origin] : buffer -> view<1x5120xf32>
+  vector.store %values_lo, %output_view[%row0, %first] : vector<16xf32>, view<1x5120xf32>
+  vector.store %values_hi, %output_view[%row0, %second] : vector<16xf32>, view<1x5120xf32>
+  kernel.return
+}

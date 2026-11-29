@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#aee3f5"/>
+      <stop offset="1" stop-color="#e8f7fd"/>
+    </linearGradient>
+    <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fd07a"/>
+      <stop offset="1" stop-color="#6cb85c"/>
+    </linearGradient>
+    <g id="cloud">
+      <ellipse cx="0" cy="0" rx="38" ry="16" fill="#ffffff" opacity="0.95"/>
+      <ellipse cx="26" cy="-8" rx="26" ry="14" fill="#ffffff" opacity="0.95"/>
+      <ellipse cx="-24" cy="-6" rx="22" ry="12" fill="#ffffff" opacity="0.95"/>
+    </g>
+    <path id="tuft" d="M0,0 L4,-12 L8,0 L12,-10 L16,0 Z" fill="#4f9e46"/>
+  </defs>
+
+  <!-- Sky -->
+  <rect x="0" y="0" width="800" height="420" fill="url(#sky)"/>
+  <circle cx="700" cy="80" r="34" fill="#ffe08a"/>
+  <circle cx="700" cy="80" r="44" fill="#ffe08a" opacity="0.35"/>
+
+  <!-- Drifting clouds (seamless loop) -->
+  <g>
+    <g id="cloudset">
+      <use href="#cloud" x="120" y="90"/>
+      <use href="#cloud" x="420" y="60"/>
+      <use href="#cloud" x="660" y="130"/>
+    </g>
+    <use href="#cloudset" x="800"/>
+    <animateTransform attributeName="transform" type="translate"
+      from="0 0" to="-800 0" dur="40s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Distant hills -->
+  <path d="M0,340 Q150,270 320,330 Q480,280 640,335 Q740,300 800,330 L800,420 L0,420 Z" fill="#b9e2a8"/>
+  <path d="M0,370 Q200,320 420,365 Q620,325 800,368 L800,420 L0,420 Z" fill="#9ed489"/>
+
+  <!-- Ground -->
+  <rect x="0" y="420" width="800" height="80" fill="url(#grass)"/>
+
+  <!-- Road -->
+  <rect x="0" y="420" width="800" height="52" fill="#8d9aa5"/>
+  <rect x="0" y="420" width="800" height="6" fill="#77848f"/>
+  <!-- Moving road dashes -->
+  <line x1="-100" y1="446" x2="900" y2="446" stroke="#f4f4f4" stroke-width="6" stroke-dasharray="40 60">
+    <animate attributeName="stroke-dashoffset" from="0" to="100" dur="0.5s" repeatCount="indefinite"/>
+  </line>
+
+  <!-- Moving grass tufts (parallax) -->
+  <g>
+    <use href="#tuft" x="20"  y="486"/>
+    <use href="#tuft" x="180" y="486"/>
+    <use href="#tuft" x="340" y="486"/>
+    <use href="#tuft" x="500" y="486"/>
+    <use href="#tuft" x="660" y="486"/>
+    <use href="#tuft" x="820" y="486"/>
+    <animateTransform attributeName="transform" type="translate"
+      from="0 0" to="-160 0" dur="0.8s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- ================= BICYCLE ================= -->
+  <g stroke-linecap="round" stroke-linejoin="round">
+
+    <!-- Rear wheel -->
+    <g transform="translate(250,380)">
+      <circle r="40" fill="none" stroke="#3a3f45" stroke-width="7"/>
+      <g stroke="#9aa4ad" stroke-width="3">
+        <line x1="-40" y1="0" x2="40" y2="0"/>
+        <line x1="0" y1="-40" x2="0" y2="40"/>
+        <line x1="-28.3" y1="-28.3" x2="28.3" y2="28.3"/>
+        <line x1="-28.3" y1="28.3" x2="28.3" y2="-28.3"/>
+        <animateTransform attributeName="transform" type="rotate"
+          from="0" to="360" dur="1s" repeatCount="indefinite"/>
+      </g>
+      <circle r="6" fill="#3a3f45"/>
+    </g>
+
+    <!-- Front wheel -->
+    <g transform="translate(470,380)">
+      <circle r="40" fill="none" stroke="#3a3f45" stroke-width="7"/>
+      <g stroke="#9aa4ad" stroke-width="3">
+        <line x1="-40" y1="0" x2="40" y2="0"/>
+        <line x1="0" y1="-40" x2="0" y2="40"/>
+        <line x1="-28.3" y1="-28.3" x2="28.3" y2="28.3"/>
+        <line x1="-28.3" y1="28.3" x2="28.3" y2="-28.3"/>
+        <animateTransform attributeName="transform" type="rotate"
+          from="0" to="360" dur="1s" repeatCount="indefinite"/>
+      </g>
+      <circle r="6" fill="#3a3f45"/>
+    </g>
+
+    <!-- Chain -->
+    <line x1="250" y1="374" x2="360" y2="379" stroke="#555b62" stroke-width="3"/>
+    <line x1="250" y1="386" x2="360" y2="391" stroke="#555b62" stroke-width="3"/>
+
+    <!-- Frame -->
+    <g stroke="#e0533d" stroke-width="7" fill="none">
+      <line x1="250" y1="380" x2="360" y2="385"/>   <!-- chainstay -->
+      <line x1="360" y1="385" x2="330" y2="300"/>   <!-- seat tube -->
+      <line x1="360" y1="385" x2="455" y2="315"/>   <!-- down tube -->
+      <line x1="330" y1="300" x2="455" y2="315"/>   <!-- top tube -->
+      <line x1="455" y1="315" x2="470" y2="380"/>   <!-- fork -->
+      <line x1="330" y1="300" x2="325" y2="292"/>   <!-- seat post -->
+      <line x1="455" y1="315" x2="448" y2="296"/>   <!-- head tube -->
+    </g>
+    <!-- Saddle -->
+    <path d="M308,294 Q325,286 342,294" stroke="#3a3f45" stroke-width="9" fill="none"/>
+    <!-- Handlebar -->
+    <path d="M448,296 Q442,288 452,284" stroke="#3a3f45" stroke-width="6" fill="none"/>
+
+    <!-- Crank + pedals (rotating) -->
+    <g>
+      <line x1="360" y1="385" x2="382" y2="385" stroke="#3a3f45" stroke-width="5"/>
+      <rect x="375" y="381" width="15" height="8" rx="2" fill="#3a3f45"/>
+      <line x1="360" y1="385" x2="338" y2="385" stroke="#3a3f45" stroke-width="5"/>
+      <rect x="328" y="381" width="15" height="8" rx="2" fill="#3a3f45"/>
+      <circle cx="360" cy="385" r="5" fill="#3a3f45"/>
+      <animateTransform attributeName="transform" type="rotate"
+        from="0 360 385" to="360 360 385" dur="1s" repeatCount="indefinite"/>
+    </g>
+  </g>
+
+  <!-- ================= PELICAN ================= -->
+  <g>
+    <animateTransform attributeName="transform" type="translate"
+      values="0 0; 0 3; 0 0" dur="0.5s" repeatCount="indefinite"
+      calcMode="spline" keySplines="0.4 0 0.6 1; 0.4 0 0.6 1"/>
+
+    <!-- Far leg (behind body), synced to crank -->
+    <path fill="none" stroke="#c97b2d" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"
+      d="M320,285 L362,332 L382,385">
+      <animate attributeName="d" dur="1s" repeatCount="indefinite"
+        calcMode="spline" keyTimes="0;0.25;0.5;0.75;1"
+        keySplines="0.4 0 0.6 1; 0.4 0 0.6 1; 0.4 0 0.6 1; 0.4 0 0.6 1"
+        values="M320,285 L362,332 L382,385;
+                M320,285 L352,345 L360,407;
+                M320,285 L332,332 L338,385;
+                M320,285 L345,325 L360,363;
+                M320,285 L362,332 L382,385"/>
+    </path>
+
+    <!-- Tail -->
+    <path d="M272,252 L242,240 L266,272 Z" fill="#eef3f7"/>
+
+    <!-- Body -->
+    <ellipse cx="310" cy="255" rx="46" ry="38" fill="#ffffff" transform="rotate(-8 310 255)"/>
+
+    <!-- Wing (gentle flap) -->
+    <g>
+      <path d="M298,242 Q268,262 282,292 Q312,288 322,262 Q312,246 298,242 Z" fill="#d9e2ec"/>
+      <path d="M292,258 Q282,272 288,284" stroke="#b9c6d4" stroke-width="3" fill="none"/>
+      <animateTransform attributeName="transform" type="rotate"
+        values="0 300 250; -8 300 250; 0 300 250" dur="1s" repeatCount="indefinite"
+        calcMode="spline" keySplines="0.4 0 0.6 1; 0.4 0 0.6 1"/>
+    </g>
+
+    <!-- Neck -->
+    <path d="M318,246 Q330,220 342,194" stroke="#ffffff" stroke-width="20" fill="none" stroke-linecap="round"/>
+
+    <!-- Head -->
+    <circle cx="345" cy="185" r="16" fill="#ffffff"/>
+
+    <!-- Big beak with pouch -->
+    <path d="M350,178 L430,190 L352,200 Z" fill="#f6a821"/>
+    <path d="M352,200 Q388,226 430,190 Z" fill="#e8940f"/>
+    <path d="M352,199 L428,190" stroke="#c97b2d" stroke-width="2" fill="none"/>
+
+    <!-- Eye -->
+    <circle cx="349" cy="181" r="3.5" fill="#3a3f45"/>
+    <circle cx="350.5" cy="179.5" r="1.2" fill="#ffffff"/>
+
+    <!-- Near leg (in front of body), synced to crank -->
+    <path fill="none" stroke="#e8940f" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"
+      d="M320,285 L332,332 L338,385">
+      <animate attributeName="d" dur="1s" repeatCount="indefinite"
+        calcMode="spline" keyTimes="0;0.25;0.5;0.75;1"
+        keySplines="0.4 0 0.6 1; 0.4 0 0.6 1; 0.4 0 0.6 1; 0.4 0 0.6 1"
+        values="M320,285 L332,332 L338,385;
+                M320,285 L345,325 L360,363;
+                M320,285 L362,332 L382,385;
+                M320,285 L352,345 L360,407;
+                M320,285 L332,332 L338,385"/>
+    </path>
+  </g>
+</svg>

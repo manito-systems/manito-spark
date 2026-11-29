@@ -1,0 +1,32 @@
+// F32 -> F16 conversion for more than 4,194,304 values (wide prompt passes of 256 rows): the kernel of
+// kernels/util.loom @manito_f32_to_f16 with a larger count limit.
+kernel.def export("manito_f32_to_f16_big") @manito_f32_to_f16_big(%count: index) {
+  %bounded = index.assume %count [range(%count, 16, 67108864), multiple_of(%count, 16)] : index
+  %c1 = index.constant 1 : index
+  %c4096 = index.constant 4096 : index
+  %c4095 = index.constant 4095 : index
+  %c256 = index.constant 256 : index
+  %padded = index.add %bounded, %c4095 : index
+  %groups = index.div %padded, %c4096 : index
+  kernel.launch.config workgroups(%groups, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+} launch(%count: index, %source: buffer, %target: buffer) {
+  %bounded = index.assume %count [range(%count, 16, 67108864), multiple_of(%count, 16)] : index
+  %origin = index.constant 0 : offset
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %group = kernel.workgroup.id<x> : index
+  %item = kernel.workitem.id<x> : index
+  %slot = index.madd %group, %c256, %item : index
+  %first = index.mul %slot, %c16 : index
+  %limit = index.add %first, %c16 : index
+  %fits = index.cmp ule, %limit, %bounded : index
+  scf.if %fits {
+    %source_view = buffer.view %source[%origin] : buffer -> view<[%bounded]xf32>
+    %target_view = buffer.view %target[%origin] : buffer -> view<[%bounded]xf16>
+    %position = index.assume %first [ge(%first, 0), multiple_of(%first, 16), le(%limit, %bounded)] : index
+    %values = vector.load %source_view[%position] : view<[%bounded]xf32> -> vector<16xf32>
+    %halves = vector.fptrunc %values : vector<16xf32> to vector<16xf16>
+    vector.store %halves, %target_view[%position] : vector<16xf16>, view<[%bounded]xf16>
+  }
+  kernel.return
+}

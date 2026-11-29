@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 500" width="900" height="500">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#aee3f5"/>
+      <stop offset="1" stop-color="#e8f7fd"/>
+    </linearGradient>
+  </defs>
+
+  <!-- SKY -->
+  <rect x="0" y="0" width="900" height="500" fill="url(#sky)"/>
+  <circle cx="80" cy="80" r="32" fill="#ffe08a"/>
+  <circle cx="80" cy="80" r="42" fill="#ffe08a" opacity="0.3"/>
+
+  <!-- CLOUDS (seamless loop: duplicated set shifted by 900) -->
+  <g>
+    <animateTransform attributeName="transform" type="translate" from="0 0" to="-900 0" dur="30s" repeatCount="indefinite"/>
+    <g fill="#ffffff" opacity="0.9">
+      <g transform="translate(120 90)">
+        <ellipse cx="0" cy="0" rx="42" ry="16"/>
+        <ellipse cx="-26" cy="-9" rx="22" ry="12"/>
+        <ellipse cx="26" cy="-7" rx="24" ry="13"/>
+      </g>
+      <g transform="translate(480 150)">
+        <ellipse cx="0" cy="0" rx="36" ry="14"/>
+        <ellipse cx="-22" cy="-8" rx="19" ry="11"/>
+        <ellipse cx="22" cy="-6" rx="20" ry="11"/>
+      </g>
+      <g transform="translate(1020 90)">
+        <ellipse cx="0" cy="0" rx="42" ry="16"/>
+        <ellipse cx="-26" cy="-9" rx="22" ry="12"/>
+        <ellipse cx="26" cy="-7" rx="24" ry="13"/>
+      </g>
+      <g transform="translate(1380 150)">
+        <ellipse cx="0" cy="0" rx="36" ry="14"/>
+        <ellipse cx="-22" cy="-8" rx="19" ry="11"/>
+        <ellipse cx="22" cy="-6" rx="20" ry="11"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- HILLS -->
+  <path d="M 0 440 Q 150 330 320 440 Z" fill="#8fc97a"/>
+  <path d="M 250 440 Q 480 315 720 440 Z" fill="#7ab86a"/>
+  <path d="M 600 440 Q 780 345 900 440 Z" fill="#8fc97a"/>
+
+  <!-- ROAD -->
+  <rect x="0" y="440" width="900" height="60" fill="#c9a86a"/>
+  <rect x="0" y="440" width="900" height="6" fill="#a8894f"/>
+
+  <!-- MOVING ROAD STRIPES (seamless loop) -->
+  <g fill="#ffffff" opacity="0.7">
+    <animateTransform attributeName="transform" type="translate" from="0 0" to="-100 0" dur="0.4s" repeatCount="indefinite"/>
+    <rect x="0"    y="468" width="50" height="8" rx="4"/>
+    <rect x="100"  y="468" width="50" height="8" rx="4"/>
+    <rect x="200"  y="468" width="50" height="8" rx="4"/>
+    <rect x="300"  y="468" width="50" height="8" rx="4"/>
+    <rect x="400"  y="468" width="50" height="8" rx="4"/>
+    <rect x="500"  y="468" width="50" height="8" rx="4"/>
+    <rect x="600"  y="468" width="50" height="8" rx="4"/>
+    <rect x="700"  y="468" width="50" height="8" rx="4"/>
+    <rect x="800"  y="468" width="50" height="8" rx="4"/>
+    <rect x="900"  y="468" width="50" height="8" rx="4"/>
+    <rect x="1000" y="468" width="50" height="8" rx="4"/>
+  </g>
+
+  <!-- FAR (BACK) LEG, behind the bike -->
+  <polyline fill="none" stroke="#d98e1a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"
+            points="395,315 410,348 402,385">
+    <animate attributeName="points" dur="1s" repeatCount="indefinite" calcMode="linear"
+      values="395,315 410,348 402,385;
+              395,315 414,336 410.2,365.2;
+              395,315 424,332 430,357;
+              395,315 434,336 449.8,365.2;
+              395,315 441,348 458,385;
+              395,315 434,356 449.8,404.8;
+              395,315 424,360 430,413;
+              395,315 414,356 410.2,404.8;
+              395,315 410,348 402,385"/>
+  </polyline>
+
+  <!-- REAR WHEEL -->
+  <g transform="translate(300 380)">
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1.5s" repeatCount="indefinite"/>
+      <circle r="60" fill="none" stroke="#3a3a3a" stroke-width="7"/>
+      <circle r="52" fill="none" stroke="#8a8a8a" stroke-width="2"/>
+      <g stroke="#8a8a8a" stroke-width="3">
+        <line x1="0" y1="-52" x2="0" y2="52"/>
+        <line x1="-52" y1="0" x2="52" y2="0"/>
+        <line x1="-36.8" y1="-36.8" x2="36.8" y2="36.8"/>
+        <line x1="-36.8" y1="36.8" x2="36.8" y2="-36.8"/>
+      </g>
+      <circle r="8" fill="#3a3a3a"/>
+    </g>
+  </g>
+
+  <!-- FRONT WHEEL -->
+  <g transform="translate(560 380)">
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1.5s" repeatCount="indefinite"/>
+      <circle r="60" fill="none" stroke="#3a3a3a" stroke-width="7"/>
+      <circle r="52" fill="none" stroke="#8a8a8a" stroke-width="2"/>
+      <g stroke="#8a8a8a" stroke-width="3">
+        <line x1="0" y1="-52" x2="0" y2="52"/>
+        <line x1="-52" y1="0" x2="52" y2="0"/>
+        <line x1="-36.8" y1="-36.8" x2="36.8" y2="36.8"/>
+        <line x1="-36.8" y1="36.8" x2="36.8" y2="-36.8"/>
+      </g>
+      <circle r="8" fill="#3a3a3a"/>
+    </g>
+  </g>
+
+  <!-- CHAIN -->
+  <line x1="300" y1="380" x2="430" y2="385" stroke="#555555" stroke-width="3" stroke-dasharray="6 4"/>
+
+  <!-- BIKE FRAME -->
+  <g stroke="#d64545" stroke-width="7" stroke-linecap="round" fill="none">
+    <line x1="430" y1="385" x2="390" y2="300"/>
+    <line x1="390" y1="300" x2="545" y2="300"/>
+    <line x1="430" y1="385" x2="545" y2="300"/>
+    <line x1="300" y1="380" x2="430" y2="385"/>
+    <line x1="545" y1="300" x2="560" y2="380"/>
+    <line x1="390" y1="300" x2="388" y2="288"/>
+    <line x1="545" y1="300" x2="538" y2="278"/>
+  </g>
+  <path d="M 538 278 Q 528 270 518 276" stroke="#3a3a3a" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <rect x="372" y="286" width="34" height="9" rx="4.5" fill="#3a3a3a"/>
+
+  <!-- CRANK + PEDALS (rotates 1 rev / s, in sync with legs) -->
+  <g transform="translate(430 385)">
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="1s" repeatCount="indefinite"/>
+      <circle r="12" fill="none" stroke="#3a3a3a" stroke-width="4"/>
+      <line x1="0" y1="0" x2="28" y2="0" stroke="#3a3a3a" stroke-width="6" stroke-linecap="round"/>
+      <line x1="0" y1="0" x2="-28" y2="0" stroke="#3a3a3a" stroke-width="6" stroke-linecap="round"/>
+      <rect x="20" y="-5" width="16" height="10" rx="2" fill="#222222"/>
+      <rect x="-36" y="-5" width="16" height="10" rx="2" fill="#222222"/>
+    </g>
+  </g>
+
+  <!-- PELICAN (gentle bobbing) -->
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0 0; 0 -3; 0 0" dur="0.5s" repeatCount="indefinite"/>
+
+    <!-- tail -->
+    <path d="M 352 282 L 328 292 L 352 298 Z" fill="#e8e4da"/>
+
+    <!-- body -->
+    <ellipse cx="400" cy="268" rx="52" ry="42" fill="#ffffff"/>
+
+    <!-- neck -->
+    <path d="M 428 245 C 448 238, 458 222, 458 205" stroke="#ffffff" stroke-width="24" fill="none" stroke-linecap="round"/>
+
+    <!-- head -->
+    <circle cx="460" cy="198" r="23" fill="#ffffff"/>
+
+    <!-- beak: upper + pouch -->
+    <path d="M 470 190 L 550 200 L 470 204 Z" fill="#f5a623"/>
+    <path d="M 470 204 L 550 200 C 548 222, 508 234, 476 220 Z" fill="#e08a1e"/>
+
+    <!-- eye -->
+    <circle cx="464" cy="190" r="3.5" fill="#222222"/>
+    <circle cx="465.5" cy="188.5" r="1.2" fill="#ffffff"/>
+
+    <!-- wing (gentle flap) -->
+    <g>
+      <animateTransform attributeName="transform" type="rotate" values="0 415 262; -7 415 262; 0 415 262" dur="1s" repeatCount="indefinite"/>
+      <path d="M 382 252 C 412 240, 442 250, 446 272 C 428 290, 394 288, 378 272 Z" fill="#e8e4da" stroke="#d0cabb" stroke-width="1.5"/>
+      <line x1="395" y1="262" x2="430" y2="268" stroke="#d0cabb" stroke-width="1.5"/>
+      <line x1="392" y1="272" x2="426" y2="278" stroke="#d0cabb" stroke-width="1.5"/>
+    </g>
+
+    <!-- NEAR (FRONT) LEG, in front of the crank -->
+    <polyline fill="none" stroke="#f5a623" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"
+              points="395,315 441,348 458,385">
+      <animate attributeName="points" dur="1s" repeatCount="indefinite" calcMode="linear"
+        values="395,315 441,348 458,385;
+                395,315 434,356 449.8,404.8;
+                395,315 424,360 430,413;
+                395,315 414,356 410.2,404.8;
+                395,315 410,348 402,385;
+                395,315 414,336 410.2,365.2;
+                395,315 424,332 430,357;
+                395,315 434,336 449.8,365.2;
+                395,315 441,348 458,385"/>
+    </polyline>
+  </g>
+</svg>

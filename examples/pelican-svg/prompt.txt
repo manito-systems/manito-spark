@@ -1,0 +1,13 @@
+Create a complete, self-contained animated SVG depicting a cheerful pelican riding a bicycle along a scenic path.
+
+Requirements:
+- Use only SVG elements and native SVG animation or CSS animation embedded in the SVG.
+- Draw a recognizable pelican with a large beak, wings, body, and two visible legs.
+- Both bicycle wheels must rotate continuously.
+- The pedals and crank must rotate.
+- The pelican's legs should move in coordination with the pedaling motion.
+- Include a simple moving background to communicate forward motion.
+- The animation must loop smoothly.
+- Use a clean, appealing vector illustration style with harmonious colors.
+- No external assets, libraries, images, or JavaScript dependencies.
+- Output the complete SVG source code in a single code block, with no placeholders.

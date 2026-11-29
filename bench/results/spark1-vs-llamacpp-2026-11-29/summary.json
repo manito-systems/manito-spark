@@ -1,0 +1,449 @@
+{
+ "build": "llama-server: version: 1.1.0-dev (build 12833, commit 31b1752ed) built with GNU 11.4.0 for Linux x86_64 \nkernel: 7.0.0-43-generic\ndate: 2026-11-29 00:23:26",
+ "method": "  python3 -I bench/spark1_vs_llamacpp/aggregate_rebench_2026-11-29.py <run folder> <output folder>",
+ "points": {
+  "1K": {
+   "spark": {
+    "config": "spark96",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 1.58,
+    "prefill_s_range": [
+     1.57,
+     1.59
+    ],
+    "decode_tps": 95.93,
+    "decode_tps_range": [
+     86.43,
+     109.4
+    ],
+    "ttft_s": 1.72,
+    "vram_peak_mib": 14876,
+    "gtt_peak_mib": 239,
+    "prompt_tokens": [
+     1024
+    ]
+   },
+   "llama": {
+    "config": "llama96",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 2.29,
+    "prefill_s_range": [
+     1.26,
+     2.47
+    ],
+    "decode_tps": 68.32,
+    "decode_tps_range": [
+     57.52,
+     80.35
+    ],
+    "ttft_s": 2.39,
+    "vram_peak_mib": 14656,
+    "gtt_peak_mib": 1408,
+    "prompt_tokens": [
+     1024,
+     1025
+    ]
+   },
+   "decode_ratio": 1.4,
+   "prefill_ratio_llama_over_spark_time": 1.45
+  },
+  "8K": {
+   "spark": {
+    "config": "spark96",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 8.98,
+    "prefill_s_range": [
+     8.88,
+     8.99
+    ],
+    "decode_tps": 84.31,
+    "decode_tps_range": [
+     77.36,
+     95.93
+    ],
+    "ttft_s": 9.13,
+    "vram_peak_mib": 14888,
+    "gtt_peak_mib": 245,
+    "prompt_tokens": [
+     8192
+    ]
+   },
+   "llama": {
+    "config": "llama96",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 7.94,
+    "prefill_s_range": [
+     7.9,
+     7.94
+    ],
+    "decode_tps": 60.34,
+    "decode_tps_range": [
+     59.45,
+     74.55
+    ],
+    "ttft_s": 7.94,
+    "vram_peak_mib": 14655,
+    "gtt_peak_mib": 1408,
+    "prompt_tokens": [
+     8192
+    ]
+   },
+   "decode_ratio": 1.4,
+   "prefill_ratio_llama_over_spark_time": 0.88
+  },
+  "89K": {
+   "spark": {
+    "config": "spark96",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 137.32,
+    "prefill_s_range": [
+     136.85,
+     137.43
+    ],
+    "decode_tps": 62.7,
+    "decode_tps_range": [
+     61.35,
+     81.15
+    ],
+    "ttft_s": 137.71,
+    "vram_peak_mib": 14884,
+    "gtt_peak_mib": 241,
+    "prompt_tokens": [
+     89000
+    ]
+   },
+   "llama": {
+    "config": "llama96",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 153.95,
+    "prefill_s_range": [
+     153.92,
+     154.65
+    ],
+    "decode_tps": 40.08,
+    "decode_tps_range": [
+     37.03,
+     41.33
+    ],
+    "ttft_s": 154.62,
+    "vram_peak_mib": 14657,
+    "gtt_peak_mib": 1412,
+    "prompt_tokens": [
+     89000,
+     89001
+    ]
+   },
+   "decode_ratio": 1.56,
+   "prefill_ratio_llama_over_spark_time": 1.12
+  },
+  "128K": {
+   "spark": {
+    "config": "spark128",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 229.65,
+    "prefill_s_range": [
+     229.48,
+     229.67
+    ],
+    "decode_tps": 67.38,
+    "decode_tps_range": [
+     64.18,
+     69.99
+    ],
+    "ttft_s": 229.9,
+    "vram_peak_mib": 15494,
+    "gtt_peak_mib": 239,
+    "prompt_tokens": [
+     128000
+    ]
+   },
+   "llama": {
+    "config": "llama131",
+    "n_prefill": 3,
+    "n_depth": 3,
+    "ok": true,
+    "prefill_s": 273.63,
+    "prefill_s_range": [
+     272.73,
+     273.68
+    ],
+    "decode_tps": 34.81,
+    "decode_tps_range": [
+     34.54,
+     34.88
+    ],
+    "ttft_s": 273.84,
+    "vram_peak_mib": 15427,
+    "gtt_peak_mib": 1477,
+    "prompt_tokens": [
+     128000
+    ]
+   },
+   "decode_ratio": 1.94,
+   "prefill_ratio_llama_over_spark_time": 1.19
+  }
+ },
+ "loads": [
+  {
+   "config": "spark96",
+   "load_s": 27.68,
+   "vram_before_mib": 647,
+   "vram_loaded_mib": 14576,
+   "gtt_loaded_mib": 237
+  },
+  {
+   "config": "llama96",
+   "load_s": 16.52,
+   "vram_before_mib": 640,
+   "vram_loaded_mib": 14542,
+   "gtt_loaded_mib": 340
+  },
+  {
+   "config": "llama131",
+   "load_s": 10.83,
+   "vram_before_mib": 644,
+   "vram_loaded_mib": 15318,
+   "gtt_loaded_mib": 404
+  },
+  {
+   "config": "spark128",
+   "load_s": 16.01,
+   "vram_before_mib": 644,
+   "vram_loaded_mib": 15188,
+   "gtt_loaded_mib": 235
+  },
+  {
+   "config": "llamaP131",
+   "load_s": 11.87,
+   "vram_before_mib": 644,
+   "vram_loaded_mib": 15318,
+   "gtt_loaded_mib": 404
+  }
+ ],
+ "extra": {
+  "llama131": {
+   "1024": {
+    "decode_tps": 66.73,
+    "n": 3,
+    "vram_peak_mib": 15423,
+    "gtt_peak_mib": 1472
+   },
+   "8192": {
+    "decode_tps": 66.27,
+    "n": 3,
+    "vram_peak_mib": 15423,
+    "gtt_peak_mib": 1472
+   },
+   "89000": {
+    "decode_tps": 44.45,
+    "n": 3,
+    "vram_peak_mib": 15425,
+    "gtt_peak_mib": 1476
+   },
+   "128000": {
+    "decode_tps": 34.81,
+    "n": 3,
+    "vram_peak_mib": 15427,
+    "gtt_peak_mib": 1476
+   }
+  },
+  "spark128": {
+   "1024": {
+    "decode_tps": 106.87,
+    "n": 3,
+    "vram_peak_mib": 15490,
+    "gtt_peak_mib": 235
+   },
+   "8192": {
+    "decode_tps": 90.77,
+    "n": 3,
+    "vram_peak_mib": 15530,
+    "gtt_peak_mib": 251
+   },
+   "89000": {
+    "decode_tps": 67.6,
+    "n": 3,
+    "vram_peak_mib": 15530,
+    "gtt_peak_mib": 249
+   },
+   "128000": {
+    "decode_tps": 67.38,
+    "n": 3,
+    "vram_peak_mib": 15494,
+    "gtt_peak_mib": 239
+   }
+  },
+  "llamaP131": {
+   "1024": {
+    "decode_tps": 63.55,
+    "n": 1,
+    "vram_peak_mib": 15418,
+    "gtt_peak_mib": 651
+   },
+   "32768": {
+    "decode_tps": 58.41,
+    "n": 1,
+    "vram_peak_mib": 15418,
+    "gtt_peak_mib": 651
+   },
+   "decode_short_512": {
+    "decode_tps": 66.47,
+    "n": 2
+   }
+  },
+  "spark96_vram_all_requests": {
+   "min": 14868,
+   "max": 14888,
+   "n": 18
+  },
+  "spark128_depth_addition": {
+   "note": "8K and 89K depths of the Spark 128K package, measured later on 2026-11-29 in a separate run (bench/spark1_vs_llamacpp/run_spark128_depths_2026-11-29.sh); same client, package and flags",
+   "build_info": "llama-server: version: 1.1.0-dev (build 12833, commit 31b1752ed) built with GNU 11.4.0 for Linux x86_64 \nkernel: 7.0.0-43-generic\ndate: 2026-11-29 11:06:01",
+   "load": [
+    {
+     "config": "spark128",
+     "load_s": 12.95,
+     "vram_before_mib": 666,
+     "vram_loaded_mib": 15209,
+     "gtt_loaded_mib": 241
+    }
+   ]
+  }
+ },
+ "short_prompt_generation": {
+  "code128": {
+   "spark96": {
+    "median": 82.6,
+    "range": [
+     81.04,
+     91.0
+    ],
+    "n": 3
+   },
+   "llama96": {
+    "median": 65.1,
+    "range": [
+     63.59,
+     71.04
+    ],
+    "n": 3
+   },
+   "ratio": 1.27
+  },
+  "prose128": {
+   "spark96": {
+    "median": 94.0,
+    "range": [
+     91.41,
+     94.04
+    ],
+    "n": 3
+   },
+   "llama96": {
+    "median": 75.8,
+    "range": [
+     74.19,
+     78.25
+    ],
+    "n": 3
+   },
+   "ratio": 1.24
+  },
+  "code512": {
+   "spark96": {
+    "median": 85.2,
+    "range": [
+     79.07,
+     86.85
+    ],
+    "n": 3
+   },
+   "llama96": {
+    "median": 65.3,
+    "range": [
+     64.44,
+     69.54
+    ],
+    "n": 3
+   },
+   "ratio": 1.3
+  },
+  "prose512": {
+   "spark96": {
+    "median": 91.1,
+    "range": [
+     87.85,
+     92.19
+    ],
+    "n": 3
+   },
+   "llama96": {
+    "median": 67.6,
+    "range": [
+     58.97,
+     69.69
+    ],
+    "n": 3
+   },
+   "ratio": 1.35
+  },
+  "code2048": {
+   "spark96": {
+    "median": 91.5,
+    "range": [
+     88.73,
+     93.43
+    ],
+    "n": 3
+   },
+   "llama96": {
+    "median": 71.4,
+    "range": [
+     67.74,
+     73.16
+    ],
+    "n": 3
+   },
+   "ratio": 1.28
+  },
+  "prose2048": {
+   "spark96": {
+    "median": 84.7,
+    "range": [
+     82.57,
+     87.05
+    ],
+    "n": 3
+   },
+   "llama96": {
+    "median": 64.0,
+    "range": [
+     63.49,
+     65.31
+    ],
+    "n": 3
+   },
+   "ratio": 1.32
+  }
+ },
+ "long_document_test": {
+  "settings": "tests/api/longctx2_test.py --tokens 32000 --tokens 89000 --seed 1 --source-commit f690256 (98,304 window)",
+  "spark96": "32K 27/27, 89K 29/29 (answers byte-identical to the 2026-11-22 benchmark)",
+  "llama96": "32K 27/27, 89K 29/29"
+ },
+ "showcase": "bench/results/showcase-2026-11-29 (run 1 representative; all 18 generations finished)"
+}

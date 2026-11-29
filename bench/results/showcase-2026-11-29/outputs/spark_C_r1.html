@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solar System Simulator</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #05060f;
+    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    color: #dfe6f3;
+  }
+
+  #space {
+    position: absolute;
+    inset: 0;
+    display: block;
+    cursor: crosshair;
+  }
+
+  /* ---------- Header ---------- */
+  #header {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    padding: 14px 22px;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    pointer-events: none;
+    background: linear-gradient(to bottom, rgba(5,6,15,0.85), transparent);
+    z-index: 5;
+  }
+  #header h1 {
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: #fff;
+    text-shadow: 0 0 12px rgba(120,160,255,0.6);
+  }
+  #header span {
+    font-size: 12px;
+    color: #8fa3c8;
+    letter-spacing: 1px;
+  }
+
+  /* ---------- Control bar ---------- */
+  #controls {
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 12px 22px;
+    background: rgba(12, 16, 32, 0.78);
+    border: 1px solid rgba(120, 150, 255, 0.25);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 30px rgba(0,0,0,0.5);
+    z-index: 5;
+    user-select: none;
+  }
+
+  #pauseBtn {
+    background: linear-gradient(135deg, #2b3a67, #1a2340);
+    color: #cfe0ff;
+    border: 1px solid rgba(140,170,255,0.4);
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    min-width: 96px;
+  }
+  #pauseBtn:hover {
+    background: linear-gradient(135deg, #3a4d85, #232f58);
+    box-shadow: 0 0 14px rgba(100,140,255,0.4);
+  }
+  #pauseBtn:active { transform: scale(0.96); }
+
+  .slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .slider-wrap label {
+    font-size: 12px;
+    color: #9fb2d8;
+    letter-spacing: 1px;
+    white-space: nowrap;
+  }
+  #speedSlider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 180px;
+    height: 5px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, #2b3a67, #6f8fe8);
+    outline: none;
+    cursor: pointer;
+  }
+  #speedSlider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    background: #cfe0ff;
+    border: 2px solid #6f8fe8;
+    box-shadow: 0 0 10px rgba(120,160,255,0.7);
+    cursor: grab;
+  }
+  #speedSlider::-moz-range-thumb {
+    width: 14px; height: 14px;
+    border-radius: 50%;
+    background: #cfe0ff;
+    border: 2px solid #6f8fe8;
+    box-shadow: 0 0 10px rgba(120,160,255,0.7);
+    cursor: grab;
+  }
+  #speedValue {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: #cfe0ff;
+    min-width: 52px;
+    text-align: right;
+  }
+
+  /* ---------- Info panel ---------- */
+  #infoPanel {
+    position: absolute;
+    top: 70px;
+    right: 20px;
+    width: 290px;
+    padding: 18px 20px;
+    background: rgba(12, 16, 32, 0.85);
+    border: 1px solid rgba(120, 150, 255, 0.3);
+    border-radius: 14px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.55);
+    z-index: 5;
+    opacity: 0;
+    transform: translateX(20px);
+    pointer-events: none;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+  #infoPanel.visible {
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+  }
+  #infoPanel .close-btn {
+    position: absolute;
+    top: 10px; right: 12px;
+    background: none;
+    border: none;
+    color: #8fa3c8;
+    font-size: 18px;
+    cursor: pointer;
+    line-height: 1;
+    padding: 4px;
+  }
+  #infoPanel .close-btn:hover { color: #fff; }
+
+  #infoName {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  #infoSwatch {
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    display: inline-block;
+    box-shadow: 0 0 10px currentColor;
+  }
+  #infoType {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: #8fa3c8;
+    margin-bottom: 12px;
+  }
+  .info-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    padding: 5px 0;
+    border-bottom: 1px solid rgba(120,150,255,0.12);
+  }
+  .info-row .k { color: #8fa3c8; }
+  .info-row .v { color: #e8f0ff; font-weight: 600; }
+  #infoDesc {
+    margin-top: 12px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: #b9c8e6;
+  }
+
+  /* ---------- Hint ---------- */
+  #hint {
+    position: absolute;
+    bottom: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: #6d7fa6;
+    letter-spacing: 1px;
+    pointer-events: none;
+    z-index: 4;
+    transition: opacity 0.6s ease;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="space"></canvas>
+
+<div id="header">
+  <h1>Solar System</h1>
+  <span>Interactive Orbital Simulation</span>
+</div>
+
+<div id="hint">Click a planet to learn more &middot; Space bar to pause</div>
+
+<div id="controls">
+  <button id="pauseBtn">Pause</button>
+  <div class="slider-wrap">
+    <label for="speedSlider">SPEED</label>
+    <input type="range" id="speedSlider" min="0" max="500" value="100">
+    <span id="speedValue">1.0&times;</span>
+  </div>
+</div>
+
+<div id="infoPanel">
+  <button class="close-btn" id="closeInfo" title="Close">&times;</button>
+  <div id="infoName"><span id="infoSwatch"></span><span id="infoNameText"></span></div>
+  <div id="infoType"></div>
+  <div class="info-row"><span class="k">Orbital period</span><span class="v" id="infoPeriod"></span></div>
+  <div class="info-row"><span class="k">Distance from Sun</span><span class="v" id="infoDist"></span></div>
+  <div class="info-row"><span class="k">Diameter</span><span class="v" id="infoDiam"></span></div>
+  <div id="infoDesc"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ================= Canvas setup =================
+  const canvas = document.getElementById('space');
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, CX = 0, CY = 0, scale = 1;
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    CX = W / 2;
+    CY = H / 2;
+    // Scale so the outermost orbit fits comfortably
+    scale = Math.min(W, H) / 2 / (PLANETS[PLANETS.length - 1].orbit + 40);
+    buildStars();
+  }
+  window.addEventListener('resize', resize);
+
+  // ================= Starfield =================
+  let stars = [];
+  function buildStars() {
+    stars = [];
+    const count = Math.floor((W * H) / 3500);
+    for (let i = 0; i < count; i++) {
+      stars.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 1.2 + 0.2,
+        base: Math.random() * 0.5 + 0.3,
+        tw: Math.random() * 2 * Math.PI,
+        sp: Math.random() * 1.5 + 0.5
+      });
+    }
+  }
+
+  // ================= Planet data =================
+  // orbit: relative orbital radius (AU-ish, compressed for display)
+  // period: real orbital period in Earth years (drives angular speed)
+  const PLANETS = [
+    {
+      name: 'Mercury', type: 'Rocky planet',
+      orbit: 62, radius: 4, period: 0.24,
+      color: '#b5a79b', glow: 'rgba(181,167,155,0.5)',
+      dist: '57.9 million km', diam: '4,879 km',
+      desc: 'The smallest planet and closest to the Sun. Its surface endures extreme temperature swings, from scorching days to freezing nights, with almost no atmosphere to moderate them.'
+    },
+    {
+      name: 'Venus', type: 'Rocky planet',
+      orbit: 88, radius: 7, period: 0.62,
+      color: '#e8c46a', glow: 'rgba(232,196,106,0.5)',
+      dist: '108.2 million km', diam: '12,104 km',
+      desc: 'Wrapped in a thick carbon-dioxide atmosphere, Venus suffers a runaway greenhouse effect, making it the hottest planet in the solar system. It also rotates backwards, slowly.'
+    },
+    {
+      name: 'Earth', type: 'Rocky planet',
+      orbit: 118, radius: 7.5, period: 1.0,
+      color: '#4f8fd8', glow: 'rgba(79,143,216,0.6)',
+      dist: '149.6 million km', diam: '12,742 km',
+      desc: 'Our home. The only known world with liquid surface water and life. A thin blue band of atmosphere shields the surface and drives the weather that shapes our planet.'
+    },
+    {
+      name: 'Mars', type: 'Rocky planet',
+      orbit: 152, radius: 5.5, period: 1.88,
+      color: '#d1603d', glow: 'rgba(209,96,61,0.5)',
+      dist: '227.9 million km', diam: '6,779 km',
+      desc: 'The Red Planet, colored by iron-oxide dust. Mars hosts the tallest volcano in the solar system, Olympus Mons, and shows evidence of ancient rivers and lakes.'
+    },
+    {
+      name: 'Jupiter', type: 'Gas giant',
+      orbit: 210, radius: 17, period: 11.86,
+      color: '#d8a56a', glow: 'rgba(216,165,106,0.5)',
+      dist: '778.5 million km', diam: '139,820 km',
+      desc: 'The largest planet — more than twice as massive as all others combined. Its Great Red Spot is a storm larger than Earth that has raged for centuries.'
+    },
+    {
+      name: 'Saturn', type: 'Gas giant',
+      orbit: 268, radius: 14, period: 29.46,
+      color: '#e6cf9a', glow: 'rgba(230,207,154,0.5)',
+      ring: true,
+      dist: '1.43 billion km', diam: '116,460 km',
+      desc: 'Famous for its spectacular ring system of ice and rock. Saturn is so light it would float in water, and it has the most moons of any planet — over 140.'
+    },
+    {
+      name: 'Uranus', type: 'Ice giant',
+      orbit: 322, radius: 10, period: 84.01,
+      color: '#8fd4d8', glow: 'rgba(143,212,216,0.5)',
+      dist: '2.87 billion km', diam: '50,724 km',
+      desc: 'An ice giant tipped on its side, rolling around the Sun with an axial tilt of about 98 degrees. Methane in its atmosphere gives it a pale cyan hue.'
+    },
+    {
+      name: 'Neptune', type: 'Ice giant',
+      orbit: 372, radius: 9.5, period: 164.8,
+      color: '#4a6fd8', glow: 'rgba(74,111,216,0.5)',
+      dist: '4.50 billion km', diam: '49,244 km',
+      desc: 'The windiest world, with supersonic gusts over 2,000 km/h. Deep blue from methane, Neptune was the first planet found by mathematical prediction rather than observation.'
+    }
+  ];
+
+  // Initial angles spread out so planets don't clump
+  PLANETS.forEach((p, i) => {
+    p.angle = (i / PLANETS.length) * Math.PI * 2 + Math.random() * 0.5;
+    // Angular speed: Earth completes 1 orbit per "sim year".
+    // 1 sim year = 20 seconds at 1x speed.
+    p.speed = (Math.PI * 2) / (p.period * 20);
+  });
+
+  // ================= Simulation state =================
+  let paused = false;
+  let speedFactor = 1.0;
+  let simTime = 0;
+  let lastTs = performance.now();
+  let selected = null;
+  let hovered = null;
+
+  // ================= UI wiring =================
+  const pauseBtn = document.getElementById('pauseBtn');
+  const slider = document.getElementById('speedSlider');
+  const speedValue = document.getElementById('speedValue');
+  const infoPanel = document.getElementById('infoPanel');
+  const hint = document.getElementById('hint');
+
+  function setPaused(v) {
+    paused = v;
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+  }
+  pauseBtn.addEventListener('click', () => setPaused(!paused));
+
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      setPaused(!paused);
+    }
+    if (e.code === 'Escape') closeInfo();
+  });
+
+  slider.addEventListener('input', () => {
+    speedFactor = slider.value / 100;
+    speedValue.innerHTML = speedFactor.toFixed(1) + '&times;';
+  });
+
+  function closeInfo() {
+    selected = null;
+    infoPanel.classList.remove('visible');
+  }
+  document.getElementById('closeInfo').addEventListener('click', closeInfo);
+
+  function showInfo(p) {
+    selected = p;
+    document.getElementById('infoNameText').textContent = p.name;
+    const sw = document.getElementById('infoSwatch');
+    sw.style.background = p.color;
+    sw.style.color = p.glow;
+    document.getElementById('infoType').textContent = p.type;
+    document.getElementById('infoPeriod').textContent =
+      p.period < 1 ? (p.period * 365.25).toFixed(0) + ' days' : p.period.toFixed(2) + ' years';
+    document.getElementById('infoDist').textContent = p.dist;
+    document.getElementById('infoDiam').textContent = p.diam;
+    document.getElementById('infoDesc').textContent = p.desc;
+    infoPanel.classList.add('visible');
+    hint.style.opacity = '0';
+  }
+
+  // ================= Picking =================
+  function planetScreenPos(p) {
+    return {
+      x: CX + Math.cos(p.angle) * p.orbit * scale,
+      y: CY + Math.sin(p.angle) * p.orbit * scale
+    };
+  }
+
+  function pickPlanet(mx, my) {
+    let best = null, bestD = Infinity;
+    for (const p of PLANETS) {
+      const pos = planetScreenPos(p);
+      const d = Math.hypot(mx - pos.x, my - pos.y);
+      const hitR = Math.max(p.radius * scale, 14); // generous hit area
+      if (d < hitR && d < bestD) { bestD = d; best = p; }
+    }
+    return best;
+  }
+
+  canvas.addEventListener('mousemove', (e) => {
+    hovered = pickPlanet(e.clientX, e.clientY);
+    canvas.style.cursor = hovered ? 'pointer' : 'crosshair';
+  });
+
+  canvas.addEventListener('click', (e) => {
+    const p = pickPlanet(e.clientX, e.clientY);
+    if (p) showInfo(p);
+    else closeInfo();
+  });
+
+  // ================= Drawing helpers =================
+  function drawStars(t) {
+    for (const s of stars) {
+      const a = s.base + Math.sin(t * 0.001 * s.sp + s.tw) * 0.25;
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, a));
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSun(t) {
+    const r = 22 * Math.max(scale, 0.55);
+    const pulse = 1 + Math.sin(t * 0.002) * 0.04;
+
+    // Outer glow
+    let g = ctx.createRadialGradient(CX, CY, r * 0.4, CX, CY, r * 4);
+    g.addColorStop(0, 'rgba(255, 200, 80, 0.55)');
+    g.addColorStop(0.35, 'rgba(255, 150, 40, 0.18)');
+    g.addColorStop(1, 'rgba(255, 120, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(CX, CY, r * 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Body
+    g = ctx.createRadialGradient(CX - r * 0.3, CY - r * 0.3, r * 0.1, CX, CY, r * pulse);
+    g.addColorStop(0, '#fff8e0');
+    g.addColorStop(0.5, '#ffd75e');
+    g.addColorStop(1, '#ff9a2e');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(CX, CY, r * pulse, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawOrbit(p) {
+    ctx.beginPath();
+    ctx.arc(CX, CY, p.orbit * scale, 0, Math.PI * 2);
+    ctx.strokeStyle = (p === selected)
+      ? 'rgba(160, 190, 255, 0.55)'
+      : 'rgba(120, 150, 220, 0.16)';
+    ctx.lineWidth = (p === selected) ? 1.6 : 1;
+    ctx.stroke();
+  }
+
+  function drawPlanet(p, t) {
+    const pos = planetScreenPos(p);
+    const r = Math.max(p.radius * scale, 3);
+
+    // Glow
+    const g = ctx.createRadialGradient(pos.x, pos.y, r * 0.5, pos.x, pos.y, r * 2.6);
+    g.addColorStop(0, p.glow);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r * 2.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Saturn's ring (behind + in front illusion via simple ellipse)
+    if (p.ring) {
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(-0.35);
+      ctx.strokeStyle = 'rgba(220, 200, 150, 0.75)';
+      ctx.lineWidth = Math.max(r * 0.28, 1.5);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.9, r * 0.7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Body with simple shading (light from the Sun)
+    const sunAngle = Math.atan2(CY - pos.y, CX - pos.x);
+    const lx = pos.x + Math.cos(sunAngle) * r * 0.4;
+    const ly = pos.y + Math.sin(sunAngle) * r * 0.4;
+    const bg = ctx.createRadialGradient(lx, ly, r * 0.15, pos.x, pos.y, r);
+    bg.addColorStop(0, lighten(p.color, 0.35));
+    bg.addColorStop(0.7, p.color);
+    bg.addColorStop(1, darken(p.color, 0.55));
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Selection / hover ring
+    if (p === selected || p === hovered) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r + 6 + Math.sin(t * 0.005) * 1.5, 0, Math.PI * 2);
+      ctx.strokeStyle = p === selected ? 'rgba(180, 210, 255, 0.9)' : 'rgba(180, 210, 255, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Label
+    ctx.font = '12px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = (p === selected || p === hovered) ? '#ffffff' : 'rgba(200, 215, 245, 0.85)';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 4;
+    ctx.fillText(p.name, pos.x, pos.y - r - 10);
+    ctx.shadowBlur = 0;
+  }
+
+  // Simple color utilities
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function lighten(hex, amt) {
+    const [r, g, b] = hexToRgb(hex);
+    return `rgb(${Math.min(255, r + 255 * amt) | 0},${Math.min(255, g + 255 * amt) | 0},${Math.min(255, b + 255 * amt) | 0})`;
+  }
+  function darken(hex, amt) {
+    const [r, g, b] = hexToRgb(hex);
+    return `rgb(${(r * (1 - amt)) | 0},${(g * (1 - amt)) | 0},${(b * (1 - amt)) | 0})`;
+  }
+
+  // ================= Main loop =================
+  function frame(ts) {
+    const dt = Math.min((ts - lastTs) / 1000, 0.1); // clamp big gaps
+    lastTs = ts;
+
+    if (!paused) {
+      simTime += dt * speedFactor;
+      for (const p of PLANETS) {
+        p.angle += p.speed * dt * speedFactor;
+      }
+    }
+
+    ctx.clearRect(0, 0, W, H);
+
+    // Deep space background
+    const bgGrad = ctx.createRadialGradient(CX, CY, 0, CX, CY, Math.max(W, H) * 0.75);
+    bgGrad.addColorStop(0, '#0b1024');
+    bgGrad.addColorStop(0.6, '#070a18');
+    bgGrad.addColorStop(1, '#03040a');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    drawStars(ts);
+
+    for (const p of PLANETS) drawOrbit(p);
+    drawSun(ts);
+    for (const p of PLANETS) drawPlanet(p, ts);
+
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

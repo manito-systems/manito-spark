@@ -1,0 +1,294 @@
+// Device-side control kernels for MTP speculative decoding (manito-engine), one sequence,
+// greedy. A verify window holds 4 rows: row 0 = the newest committed token (not yet seen by
+// the trunk), rows 1..3 = draft tokens. `predictions[r]` is the trunk's greedy next token
+// after row r.
+//
+// state (8 x I32): [0] position of row 0, [1] tokens emitted so far, [2] windows run,
+//                  [3..6] number of windows that accepted 0/1/2/3 drafts, [7] accepted drafts
+//                  of the latest window.
+
+// Accepts the longest draft prefix that equals the trunk's own predictions, emits the accepted
+// drafts plus the bonus token (the trunk's prediction after the last accepted row), and prepares
+// the next window: tokens[0] = bonus token, positions advanced by accepted + 1.
+// Writes: commit_control = {accepted + 1, old position, -1} (rows whose recurrent state is to be
+// committed), verify_control = {4, new position, -1}, head_control0..3 = decode records
+// {new position + j, 1, -1} (row j of the next window; used by the draft steps and the cache refresh). Emitted tokens go to output[8 + n] as F32 (exact below 2^24);
+// output[0] = emitted count, output[1] = windows, output[2..5] = acceptance histogram.
+kernel.def export("manito_mtp_accept") @manito_mtp_accept() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%output_capacity: index, %tokens: buffer, %predictions: buffer, %state: buffer, %verify_control: buffer, %commit_control: buffer, %head_control0: buffer, %head_control1: buffer, %head_control2: buffer, %head_control3: buffer, %output: buffer) {
+  %origin = index.constant 0 : offset
+  %capacity = index.assume %output_capacity [range(%output_capacity, 16, 16777216)] : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c3 = index.constant 3 : index
+  %c8 = index.constant 8 : index
+  %token_view = buffer.view %tokens[%origin] : buffer -> view<4xi32>
+  %prediction_view = buffer.view %predictions[%origin] : buffer -> view<4xi32>
+  %state_view = buffer.view %state[%origin] : buffer -> view<8xi32>
+  %output_view = buffer.view %output[%origin] : buffer -> view<[%capacity]xf32>
+  %draft1 = view.load %token_view[1] : view<4xi32> -> i32
+  %draft2 = view.load %token_view[2] : view<4xi32> -> i32
+  %draft3 = view.load %token_view[3] : view<4xi32> -> i32
+  %prediction0 = view.load %prediction_view[0] : view<4xi32> -> i32
+  %prediction1 = view.load %prediction_view[1] : view<4xi32> -> i32
+  %prediction2 = view.load %prediction_view[2] : view<4xi32> -> i32
+  %match1 = scalar.cmpi eq, %draft1, %prediction0 : i32
+  %match2_alone = scalar.cmpi eq, %draft2, %prediction1 : i32
+  %match3_alone = scalar.cmpi eq, %draft3, %prediction2 : i32
+  %match2 = scalar.andi %match1, %match2_alone : i1
+  %match3 = scalar.andi %match2, %match3_alone : i1
+  %count1 = scalar.extui %match1 : i1 to i32
+  %count2 = scalar.extui %match2 : i1 to i32
+  %count3 = scalar.extui %match3 : i1 to i32
+  %count12 = scalar.addi %count1, %count2 : i32
+  %accepted = scalar.addi %count12, %count3 : i32
+  %accepted_cast = index.cast %accepted : i32 to index
+  %accepted_index = index.assume %accepted_cast [range(%accepted_cast, 0, 3)] : index
+  %bonus = view.load %prediction_view[%accepted_index] : view<4xi32> -> i32
+  %position = view.load %state_view[0] : view<8xi32> -> i32
+  %emitted = view.load %state_view[1] : view<8xi32> -> i32
+  %windows = view.load %state_view[2] : view<8xi32> -> i32
+  %emitted_cast = index.cast %emitted : i32 to index
+  %emitted_index = index.assume %emitted_cast [range(%emitted_cast, 0, 16777200)] : index
+  %first = index.add %emitted_index, %c8 : index
+  %draft1_f = scalar.sitofp %draft1 : i32 to f32
+  %draft2_f = scalar.sitofp %draft2 : i32 to f32
+  %draft3_f = scalar.sitofp %draft3 : i32 to f32
+  %bonus_f = scalar.sitofp %bonus : i32 to f32
+  %slot1 = index.add %first, %c1 : index
+  %slot2 = index.add %first, %c2 : index
+  %slot0_fits = index.cmp ult, %first, %capacity : index
+  %slot1_fits = index.cmp ult, %slot1, %capacity : index
+  %slot2_fits = index.cmp ult, %slot2, %capacity : index
+  %write1 = scalar.andi %match1, %slot0_fits : i1
+  %write2 = scalar.andi %match2, %slot1_fits : i1
+  %write3 = scalar.andi %match3, %slot2_fits : i1
+  scf.if %write1 {
+    view.store %draft1_f, %output_view[%first] : f32, view<[%capacity]xf32>
+  }
+  scf.if %write2 {
+    view.store %draft2_f, %output_view[%slot1] : f32, view<[%capacity]xf32>
+  }
+  scf.if %write3 {
+    view.store %draft3_f, %output_view[%slot2] : f32, view<[%capacity]xf32>
+  }
+  %bonus_slot = index.add %first, %accepted_index : index
+  %bonus_fits = index.cmp ult, %bonus_slot, %capacity : index
+  scf.if %bonus_fits {
+    view.store %bonus_f, %output_view[%bonus_slot] : f32, view<[%capacity]xf32>
+  }
+  %one = scalar.constant 1 : i32
+  %two = scalar.constant 2 : i32
+  %four = scalar.constant 4 : i32
+  %none = scalar.constant -1 : i32
+  %advance = scalar.addi %accepted, %one : i32
+  %new_emitted = scalar.addi %emitted, %advance : i32
+  %new_position = scalar.addi %position, %advance : i32
+  %new_windows = scalar.addi %windows, %one : i32
+  view.store %new_position, %state_view[0] : i32, view<8xi32>
+  view.store %new_emitted, %state_view[1] : i32, view<8xi32>
+  view.store %new_windows, %state_view[2] : i32, view<8xi32>
+  %bucket0 = index.add %accepted_index, %c3 : index
+  %bucket = index.assume %bucket0 [range(%bucket0, 3, 6)] : index
+  %bucket_count = view.load %state_view[%bucket] : view<8xi32> -> i32
+  %new_bucket_count = scalar.addi %bucket_count, %one : i32
+  view.store %new_bucket_count, %state_view[%bucket] : i32, view<8xi32>
+  view.store %accepted, %state_view[7] : i32, view<8xi32>
+  %commit_view = buffer.view %commit_control[%origin] : buffer -> view<3xi32>
+  view.store %advance, %commit_view[0] : i32, view<3xi32>
+  view.store %position, %commit_view[1] : i32, view<3xi32>
+  view.store %none, %commit_view[2] : i32, view<3xi32>
+  %verify_view = buffer.view %verify_control[%origin] : buffer -> view<3xi32>
+  view.store %four, %verify_view[0] : i32, view<3xi32>
+  view.store %new_position, %verify_view[1] : i32, view<3xi32>
+  view.store %none, %verify_view[2] : i32, view<3xi32>
+  %head_position1 = scalar.addi %new_position, %one : i32
+  %head_position2 = scalar.addi %new_position, %two : i32
+  %head_view0 = buffer.view %head_control0[%origin] : buffer -> view<3xi32>
+  view.store %new_position, %head_view0[0] : i32, view<3xi32>
+  view.store %one, %head_view0[1] : i32, view<3xi32>
+  view.store %none, %head_view0[2] : i32, view<3xi32>
+  %head_view1 = buffer.view %head_control1[%origin] : buffer -> view<3xi32>
+  view.store %head_position1, %head_view1[0] : i32, view<3xi32>
+  view.store %one, %head_view1[1] : i32, view<3xi32>
+  view.store %none, %head_view1[2] : i32, view<3xi32>
+  %head_view2 = buffer.view %head_control2[%origin] : buffer -> view<3xi32>
+  view.store %head_position2, %head_view2[0] : i32, view<3xi32>
+  view.store %one, %head_view2[1] : i32, view<3xi32>
+  view.store %none, %head_view2[2] : i32, view<3xi32>
+  %three = scalar.constant 3 : i32
+  %head_position3 = scalar.addi %new_position, %three : i32
+  %head_view3 = buffer.view %head_control3[%origin] : buffer -> view<3xi32>
+  view.store %head_position3, %head_view3[0] : i32, view<3xi32>
+  view.store %one, %head_view3[1] : i32, view<3xi32>
+  view.store %none, %head_view3[2] : i32, view<3xi32>
+  view.store %bonus, %token_view[0] : i32, view<4xi32>
+  %new_emitted_f = scalar.sitofp %new_emitted : i32 to f32
+  %new_windows_f = scalar.sitofp %new_windows : i32 to f32
+  %new_bucket_count_f = scalar.sitofp %new_bucket_count : i32 to f32
+  view.store %new_emitted_f, %output_view[0] : f32, view<[%capacity]xf32>
+  view.store %new_windows_f, %output_view[1] : f32, view<[%capacity]xf32>
+  %histogram0 = index.add %accepted_index, %c2 : index
+  %histogram = index.assume %histogram0 [range(%histogram0, 2, 5)] : index
+  view.store %new_bucket_count_f, %output_view[%histogram] : f32, view<[%capacity]xf32>
+  kernel.return
+}
+
+// Copies row state[7] (the last accepted row) of a 4 x 5120 F32 matrix to `target`: the trunk
+// hidden state that pairs with the bonus token in the next window's first draft step.
+kernel.def export("manito_gather_row") @manito_gather_row() {
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c256 = index.constant 256 : index
+  kernel.launch.config workgroups(%c2, %c1, %c1) workgroup_size(%c256, %c1, %c1) : index
+} launch(%state: buffer, %rows: buffer, %target: buffer) {
+  %origin = index.constant 0 : offset
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %width = index.constant 5120 : index
+  %state_view = buffer.view %state[%origin] : buffer -> view<8xi32>
+  %row_i32 = view.load %state_view[7] : view<8xi32> -> i32
+  %row_cast = index.cast %row_i32 : i32 to index
+  %row = index.assume %row_cast [range(%row_cast, 0, 3)] : index
+  %group = kernel.workgroup.id<x> : index
+  %item = kernel.workitem.id<x> : index
+  %slot = index.madd %group, %c256, %item : index
+  %first = index.mul %slot, %c16 : index
+  %limit = index.add %first, %c16 : index
+  %fits = index.cmp ule, %limit, %width : index
+  scf.if %fits {
+    %source_view = buffer.view %rows[%origin] : buffer -> view<20480xf32>
+    %target_view = buffer.view %target[%origin] : buffer -> view<5120xf32>
+    %source0 = index.madd %row, %width, %first : index
+    %source = index.assume %source0 [range(%source0, 0, 20464)] : index
+    %values = vector.load %source_view[%source] : view<20480xf32> -> vector<16xf32>
+    vector.store %values, %target_view[%first] : vector<16xf32>, view<5120xf32>
+  }
+  kernel.return
+}
+
+// One-token-at-a-time generation: stores the greedy token prediction[0] into tokens[slot]
+// (the next step's input) and into output[out_index] as F32.
+kernel.def export("manito_token_emit") @manito_token_emit() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%slot: index, %token_capacity: index, %out_index: index, %output_capacity: index, %prediction: buffer, %tokens: buffer, %output: buffer) {
+  %origin = index.constant 0 : offset
+  %tokens_bound = index.assume %token_capacity [range(%token_capacity, 1, 65536)] : index
+  %output_bound = index.assume %output_capacity [range(%output_capacity, 1, 16777216)] : index
+  %prediction_view = buffer.view %prediction[%origin] : buffer -> view<1xi32>
+  %token = view.load %prediction_view[0] : view<1xi32> -> i32
+  %token_f = scalar.sitofp %token : i32 to f32
+  %slot_fits = index.cmp ult, %slot, %tokens_bound : index
+  scf.if %slot_fits {
+    %token_view = buffer.view %tokens[%origin] : buffer -> view<[%tokens_bound]xi32>
+    view.store %token, %token_view[%slot] : i32, view<[%tokens_bound]xi32>
+  }
+  %out_fits = index.cmp ult, %out_index, %output_bound : index
+  scf.if %out_fits {
+    %output_view = buffer.view %output[%origin] : buffer -> view<[%output_bound]xf32>
+    view.store %token_f, %output_view[%out_index] : f32, view<[%output_bound]xf32>
+  }
+  kernel.return
+}
+
+// Test hook: overwrites one I32 (used to force a wrong draft token in acceptance tests).
+kernel.def export("manito_poke_i32") @manito_poke_i32() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%slot: index, %capacity: index, %value: index, %storage: buffer) {
+  %origin = index.constant 0 : offset
+  %bound = index.assume %capacity [range(%capacity, 1, 65536)] : index
+  %value_i32 = index.cast %value : index to i32
+  %fits = index.cmp ult, %slot, %bound : index
+  scf.if %fits {
+    %view = buffer.view %storage[%origin] : buffer -> view<[%bound]xi32>
+    view.store %value_i32, %view[%slot] : i32, view<[%bound]xi32>
+  }
+  kernel.return
+}
+
+// Copies one I32 between buffers (the last prompt token becomes row 0 of the first window).
+kernel.def export("manito_move_i32") @manito_move_i32() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%source_slot: index, %source_capacity: index, %target_slot: index, %target_capacity: index, %source: buffer, %target: buffer) {
+  %origin = index.constant 0 : offset
+  %source_bound = index.assume %source_capacity [range(%source_capacity, 1, 65536)] : index
+  %target_bound = index.assume %target_capacity [range(%target_capacity, 1, 65536)] : index
+  %source_fits = index.cmp ult, %source_slot, %source_bound : index
+  %target_fits = index.cmp ult, %target_slot, %target_bound : index
+  %fits = scalar.andi %source_fits, %target_fits : i1
+  scf.if %fits {
+    %source_view = buffer.view %source[%origin] : buffer -> view<[%source_bound]xi32>
+    %target_view = buffer.view %target[%origin] : buffer -> view<[%target_bound]xi32>
+    %value = view.load %source_view[%source_slot] : view<[%source_bound]xi32> -> i32
+    view.store %value, %target_view[%target_slot] : i32, view<[%target_bound]xi32>
+  }
+  kernel.return
+}
+
+// ---- reduced draft vocabulary (PLAN 6-8) ------------------------------------------------
+// The draft head scores only `rows` selected tokens. Their output.weight rows (Q4_K: 5120
+// weights = 20 blocks of 144 bytes = 2880 bytes = 720 I32 per token) are copied unchanged into a
+// compact buffer, so the draft projection is the same arithmetic on fewer rows.
+
+// Copies the selected rows: target row r = weight row ids[r]. One workgroup per row.
+kernel.def export("manito_gather_vocab_rows") @manito_gather_vocab_rows(%rows: index) {
+  %bounded_rows = index.assume %rows [range(%rows, 256, 262144)] : index
+  %c1 = index.constant 1 : index
+  %c64 = index.constant 64 : index
+  kernel.launch.config workgroups(%bounded_rows, %c1, %c1) workgroup_size(%c64, %c1, %c1) : index
+} launch(%rows: index, %ids: buffer, %weight: buffer, %target: buffer) {
+  %bounded_rows = index.assume %rows [range(%rows, 256, 262144)] : index
+  %origin = index.constant 0 : offset
+  %c16 = index.constant 16 : index
+  %c45 = index.constant 45 : index
+  %row_words = index.constant 720 : index
+  %target_words = index.mul %bounded_rows, %row_words : index
+  %row0 = kernel.workgroup.id<x> : index
+  %row = index.assume %row0 [lt(%row0, %bounded_rows)] : index
+  %item = kernel.workitem.id<x> : index
+  %live = index.cmp ult, %item, %c45 : index
+  scf.if %live {
+    %ids_view = buffer.view %ids[%origin] : buffer -> view<[%bounded_rows]xi32>
+    %id_i32 = view.load %ids_view[%row] : view<[%bounded_rows]xi32> -> i32
+    %id_cast = index.cast %id_i32 : i32 to index
+    %id = index.assume %id_cast [range(%id_cast, 0, 248319)] : index
+    %piece = index.mul %item, %c16 : index
+    %source0 = index.madd %id, %row_words, %piece : index
+    %source = index.assume %source0 [range(%source0, 0, 178790384)] : index
+    %target0 = index.madd %row, %row_words, %piece : index
+    %target_limit = index.add %target0, %c16 : index
+    %fits = index.cmp ule, %target_limit, %target_words : index
+    scf.if %fits {
+      %weight_view = buffer.view %weight[%origin] : buffer -> view<178790400xi32>
+      %target_view = buffer.view %target[%origin] : buffer -> view<[%target_words]xi32>
+      %values = vector.load %weight_view[%source] : view<178790400xi32> -> vector<16xi32>
+      vector.store %values, %target_view[%target0] : vector<16xi32>, view<[%target_words]xi32>
+    }
+  }
+  kernel.return
+}
+
+// Translates the draft head's winning row number back to the token id: token[0] = ids[row[0]].
+kernel.def export("manito_map_draft_token") @manito_map_draft_token() {
+  %c1 = index.constant 1 : index
+  kernel.launch.config workgroups(%c1, %c1, %c1) workgroup_size(%c1, %c1, %c1) : index
+} launch(%rows: index, %row: buffer, %ids: buffer, %token: buffer) {
+  %bounded_rows = index.assume %rows [range(%rows, 256, 262144)] : index
+  %origin = index.constant 0 : offset
+  %row_view = buffer.view %row[%origin] : buffer -> view<1xi32>
+  %ids_view = buffer.view %ids[%origin] : buffer -> view<[%bounded_rows]xi32>
+  %token_view = buffer.view %token[%origin] : buffer -> view<1xi32>
+  %row_i32 = view.load %row_view[0] : view<1xi32> -> i32
+  %row_cast = index.cast %row_i32 : i32 to index
+  %inside = index.cmp ult, %row_cast, %bounded_rows : index
+  scf.if %inside {
+    %id = view.load %ids_view[%row_cast] : view<[%bounded_rows]xi32> -> i32
+    view.store %id, %token_view[0] : i32, view<1xi32>
+  }
+  kernel.return
+}

@@ -1,0 +1,125 @@
+// {UPPER} weights x Q8_1 x4 activations: dense projection (manito-engine).
+//
+// Configuration ABI: (token_count, input_size, output_size). Launch ABI: the same
+// dimensions followed by (activations, weights, output). Buffers are disjoint.
+// Activations: token_count rows of input_size / 128 * 144 bytes (Q8_1 x4).
+// Weights: output_size rows of input_size / 256 * {BLOCK_BYTES} bytes, raw GGUF row order.
+// Output: contiguous [token_count, output_size] F32.
+// One subgroup owns one output channel; sixteen lanes split each 256-value block
+// into 16-value integer dots. Tokens map to the workgroup y axis.
+
+func.decl @ggml_{NAME}_load_chunk16(%weight: buffer, %row_origin: offset, %block: index, %group_value: index, %half_value: index) -> (vector<16xi8>, f32)
+
+func.decl @ggml_{NAME}_load_group32(%weight: buffer, %row_origin: offset, %block: index, %group: index) -> (vector<32xi8>, f32)
+
+func.decl @ggml_{NAME}_load_group32_tb(%weight: buffer, %row_origin: offset, %block: index, %group: index, %table: buffer) -> (vector<32xi8>, f32)
+
+func.decl @ggml_q8_1_x4_block(%q8_input: buffer, %row_byte_base: offset, %q8_block: index) -> (vector<32xi8>, f32, f32)
+
+func.decl @ggml_q8_1_x4_chunk16(%input: buffer, %row: offset, %block: index, %half: index) -> (vector<16xi8>, f32, f32)
+
+// The subgroup size is an argument so a host emulation can replay the exact lane schedule.
+func.def public inline @manito_{NAME}_q8_row_lane(%input_size: index, %weight: buffer, %weight_row_origin: offset, %q8_input: buffer, %q8_row_origin: offset, %subgroup_size: index, %lane: index) -> (f32) {
+  %bounded_input_size = index.assume %input_size [range(%input_size, 256, 32768), multiple_of(%input_size, 256)] : index
+  %c0 = index.constant 0 : index
+  %c1 = index.constant 1 : index
+  %c2 = index.constant 2 : index
+  %c8 = index.constant 8 : index
+  %c16 = index.constant 16 : index
+  %c256 = index.constant 256 : index
+  %zero = scalar.constant 0.0 : f32
+  %zero_integer = scalar.constant 0 : i32
+  %zero_dots = vector.splati 0 : vector<4xi32>
+  %block_count = index.div %bounded_input_size, %c256 : index
+  %blocks_per_iteration = index.div %subgroup_size, %c16 : index
+  %iteration_padding = index.sub %blocks_per_iteration, %c1 : index
+  %padded_blocks = index.add %block_count, %iteration_padding : index
+  %iteration_count = index.div %padded_blocks, %blocks_per_iteration : index
+  %group0 = index.div %lane, %c2 : index
+  %group1 = index.rem %group0, %c8 : index
+  %group = index.assume %group1 [range(%group1, 0, 7)] : index
+  %half0 = index.rem %lane, %c2 : index
+  %half = index.assume %half0 [range(%half0, 0, 1)] : index
+  %lane_block = index.div %lane, %c16 : index
+  %sum = scf.for %iteration = [%c0 to %iteration_count step %c1](%acc = %zero : f32) -> (f32) {
+    %iteration_block = index.mul %iteration, %blocks_per_iteration : index
+    %block0 = index.add %iteration_block, %lane_block : index
+    %valid = index.cmp ult, %block0, %block_count : index
+    %contribution = scf.if %valid -> (f32) {
+      %block = index.assume %block0 [lt(%block0, %block_count)] : index
+      %q8_block = index.madd %block, %c8, %group : index
+      %q8_values, %q8_d, %q8_s = func.call @ggml_q8_1_x4_chunk16(%q8_input, %q8_row_origin, %q8_block, %half) : (buffer, offset, index, index) -> (vector<16xi8>, f32, f32)
+      %codes, %scale = func.call @ggml_{NAME}_load_chunk16(%weight, %weight_row_origin, %block, %group, %half) : (buffer, offset, index, index, index) -> (vector<16xi8>, f32)
+      %partial = vector.dot4i<s8s8> %codes, %q8_values, %zero_dots : vector<16xi8>, vector<16xi8>, vector<4xi32>
+      %integer = vector.reduce<addi> %partial, %zero_integer : vector<4xi32>, i32
+      %floating = scalar.sitofp %integer : i32 to f32
+      %scales = scalar.mulf<reassoc|nnan|ninf|nsz> %scale, %q8_d : f32
+      %value = scalar.mulf<reassoc|nnan|ninf|nsz> %scales, %floating : f32
+      scf.yield %value : f32
+    } else {
+      scf.yield %zero : f32
+    }
+    %next = scalar.addf<reassoc|nnan|ninf|nsz> %acc, %contribution : f32
+    scf.yield %next : f32
+  }
+  func.return %sum : f32
+}
+
+kernel.def export("manito_linear_{NAME}_q8_1_x4") @manito_linear_{NAME}_q8_1_x4(%token_count: index, %input_size: index, %output_size: index) {
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bounded_output_size = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.constant 256 : index
+  %unit = index.constant 1 : index
+  %subgroups_per_workgroup = index.div %workgroup_size, %subgroup_size : index
+  %output_padding = index.sub %subgroups_per_workgroup, %unit : index
+  %padded_output_size = index.add %bounded_output_size, %output_padding : index
+  %output_tiles = index.div %padded_output_size, %subgroups_per_workgroup : index
+  kernel.launch.config workgroups(%output_tiles, %bounded_token_count, %unit) workgroup_size(%workgroup_size, %unit, %unit) : index
+} launch(%token_count: index, %input_size: index, %output_size: index, %q8_input: buffer, %weight: buffer, %output: buffer) {
+  %q8_noalias, %weight_noalias, %output_noalias = buffer.assume.noalias %q8_input, %weight, %output : buffer, buffer, buffer
+  %bounded_token_count = index.assume %token_count [range(%token_count, 1, 2048)] : index
+  %bounded_input_size = index.assume %input_size [range(%input_size, 256, 32768), multiple_of(%input_size, 256)] : index
+  %bounded_output_size = index.assume %output_size [range(%output_size, 1, 262144)] : index
+  %subgroup_size = target.subgroup.size : index
+  %workgroup_size = index.constant 256 : index
+  %c0 = index.constant 0 : index
+  %c128 = index.constant 128 : index
+  %c256 = index.constant 256 : index
+  %weight_block_bytes = index.constant {BLOCK_BYTES} : offset
+  %q8_group_bytes = index.constant 144 : offset
+  %subgroups_per_workgroup = index.div %workgroup_size, %subgroup_size : index
+  %channel_tile = kernel.workgroup.id<x> : index
+  %token0 = kernel.workgroup.id<y> : index
+  %token = index.assume %token0 [lt(%token0, %bounded_token_count)] : index
+  %subgroup = kernel.subgroup.id : index
+  %lane = kernel.subgroup.lane.id : index
+  %channel_base = index.mul %channel_tile, %subgroups_per_workgroup : index
+  %channel0 = index.add %channel_base, %subgroup : index
+  %valid_channel = index.cmp ult, %channel0, %bounded_output_size : index
+  %safe_channel0 = scf.select %valid_channel, %channel0, %c0 : index
+  %safe_channel = index.assume %safe_channel0 [lt(%safe_channel0, %bounded_output_size)] : index
+  %block_count = index.div %bounded_input_size, %c256 : index
+  %weight_row_bytes = index.scale %block_count, %weight_block_bytes : index, offset -> offset
+  %weight_row_origin = index.scale %safe_channel, %weight_row_bytes : index, offset -> offset
+  %q8_group_count = index.div %bounded_input_size, %c128 : index
+  %q8_row_bytes = index.scale %q8_group_count, %q8_group_bytes : index, offset -> offset
+  %q8_row_origin = index.scale %token, %q8_row_bytes : index, offset -> offset
+  %lane_acc = scf.if %valid_channel -> (f32) {
+    %value = func.call @manito_{NAME}_q8_row_lane(%bounded_input_size, %weight_noalias, %weight_row_origin, %q8_noalias, %q8_row_origin, %subgroup_size, %lane) : (index, buffer, offset, buffer, offset, index, index) -> (f32)
+    scf.yield %value : f32
+  } else {
+    %zero = scalar.constant 0.0 : f32
+    scf.yield %zero : f32
+  }
+  %dot = kernel.subgroup.reduce<addf> %lane_acc : f32
+  %is_lane_zero = index.cmp eq, %lane, %c0 : index
+  scf.if %valid_channel {
+    scf.if %is_lane_zero {
+      %origin = index.constant 0 : offset
+      %output_view = buffer.view %output_noalias[%origin] : buffer -> view<[%bounded_token_count]x[%bounded_output_size]xf32>
+      view.store %dot, %output_view[%token, %channel0] : f32, view<[%bounded_token_count]x[%bounded_output_size]xf32>
+    }
+  }
+  kernel.return
+}
