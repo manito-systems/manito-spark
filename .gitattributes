@@ -1,5 +1,6 @@
 * text eol=lf
 *.png binary
 *.gif binary
+*.webp binary
 *.csv -text
 licenses/Qwen-Apache-2.0.txt -text
