@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/spark-banner.webp" alt="Spark: LLM inference engine for the RX 9070 XT, built on AMD HRX Loom" width="100%"></p>
+<p align="center"><img src="docs/images/spark-banner.png" alt="Spark: LLM inference engine for the RX 9070 XT, built on AMD HRX Loom" width="100%"></p>
 
 # MANITO Spark
 
